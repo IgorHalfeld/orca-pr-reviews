@@ -7,3 +7,5 @@ declare module 'node:child_process' {
     callback: (error: (Error & { code?: string | number }) | null, stdout: string, stderr: string) => void
   ): unknown
 }
+
+declare const process: { env: Record<string, string | undefined> }

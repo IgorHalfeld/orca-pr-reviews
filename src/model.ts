@@ -1,5 +1,6 @@
-// Pure logic shared by the worker and its tests: GitHub GraphQL nodes -> PRs -> stacks -> initiatives.
-import type { Initiative, Pr, PrStack, PrStatus, Snapshot, ThreadCounts } from './protocol'
+// Pure logic shared by the worker and its tests: filters -> GitHub search, GraphQL nodes -> PRs ->
+// stacks -> initiatives (one per Linear key, plus "No ticket").
+import type { Filters, Initiative, Pr, PrStack, PrState, PrStatus, Snapshot, ThreadCounts } from './protocol'
 
 /** One `search` node as the query in src/worker.ts asks for it. */
 export interface RawPr {
@@ -7,6 +8,7 @@ export interface RawPr {
   title: string
   url: string
   createdAt: string
+  state?: 'OPEN' | 'MERGED' | 'CLOSED'
   isDraft: boolean
   reviewDecision: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | null
   additions: number
@@ -27,6 +29,37 @@ export interface RawPr {
 }
 
 const KEY_RE = /\b([A-Z][A-Z0-9]{1,9}-\d+)\b/g
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+const DAY_MS = 24 * 60 * 60 * 1000
+const RANGE_DAYS = { '7d': 7, '30d': 30, '90d': 90 } as const
+
+const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10)
+
+/** The GitHub search for these filters; throws on a malformed custom date or account. */
+export function searchQuery(filters: Filters, now = Date.now()): string {
+  const parts = ['author:@me', 'is:pr', 'archived:false']
+  if (filters.state === 'open') parts.push('is:open')
+  if (filters.account !== 'all') {
+    if (!/^(user|org):[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(filters.account)) {
+      throw new Error(`Unknown account "${filters.account}".`)
+    }
+    parts.push(filters.account)
+  }
+  if (filters.range === 'custom') {
+    const from = filters.from.trim()
+    const to = filters.to.trim()
+    for (const d of [from, to]) {
+      if (d && !DATE_RE.test(d)) throw new Error(`"${d}" is not a date: use YYYY-MM-DD.`)
+    }
+    if (from && to) parts.push(`created:${from}..${to}`)
+    else if (from) parts.push(`created:>=${from}`)
+    else if (to) parts.push(`created:<=${to}`)
+  } else {
+    parts.push(`created:>=${isoDay(now - RANGE_DAYS[filters.range] * DAY_MS)}`)
+  }
+  parts.push('sort:created-desc')
+  return parts.join(' ')
+}
 
 export function linearKeys(text: string): string[] {
   const keys = new Set<string>()
@@ -51,7 +84,14 @@ function threadCounts(raw: RawPr, author: string): ThreadCounts {
   return { total, resolved, answered, unanswered: nodes.length - answered }
 }
 
+function prState(raw: RawPr): PrState {
+  return raw.state === 'MERGED' ? 'merged' : raw.state === 'CLOSED' ? 'closed' : 'open'
+}
+
 export function prStatus(raw: RawPr): PrStatus {
+  const state = prState(raw)
+  if (state === 'merged') return { kind: 'merged', label: 'Merged' }
+  if (state === 'closed') return { kind: 'closed', label: 'Closed' }
   if (raw.isDraft) return { kind: 'draft', label: 'Draft' }
   const reviews = raw.latestReviews?.nodes ?? []
   const approvers = reviews
@@ -87,13 +127,15 @@ export function toPr(raw: RawPr): Pr {
     deletions: raw.deletions,
     createdAt: Date.parse(raw.createdAt),
     isDraft: raw.isDraft,
+    state: prState(raw),
     status: prStatus(raw),
     threads: threadCounts(raw, author),
     keys: linearKeys(raw.title)
   }
 }
 
-const byAge = (a: { createdAt: number }, b: { createdAt: number }) => a.createdAt - b.createdAt
+const oldestFirst = (a: { createdAt: number }, b: { createdAt: number }) => a.createdAt - b.createdAt
+const newestFirst = (a: { latestAt: number }, b: { latestAt: number }) => b.latestAt - a.latestAt
 
 /** "[Insights] DEV-2182: Add the Thing" -> "Add the Thing". */
 export function cleanTitle(title: string): string {
@@ -110,7 +152,7 @@ function branchTokens(ref: string): string[] {
   return last
     .toLowerCase()
     .split(/[-_.]+/)
-    .filter((t) => t.length > 0)
+    .filter((t) => t.length > 0 && !/^\d+[a-z]?$/.test(t) && !/^(dev|fe|be)$/.test(t))
 }
 
 function commonPrefix(lists: string[][]): string[] {
@@ -132,22 +174,20 @@ function titleCase(tokens: string[]): string {
 /** A name for a stack: the shared words of its branch names, else its bottom PR's title. */
 export function stackName(prs: Pr[]): string {
   if (prs.length > 1) {
-    const tokens = commonPrefix(
-      prs.map((p) =>
-        branchTokens(p.head).filter((t) => !/^\d+[a-z]?$/.test(t) && !/^(dev|fe|be)$/.test(t))
-      )
-    )
+    const tokens = commonPrefix(prs.map((p) => branchTokens(p.head)))
     if (tokens.length > 0) return titleCase(tokens)
   }
   return cleanTitle(prs[0].title) || prs[0].head
 }
 
-const shareKey = (a: string[], b: string[]) => a.some((k) => b.includes(k))
+/** Open PRs win a branch name over merged or closed ones that used it before. */
+const headPriority = (a: Pr, b: Pr) =>
+  (a.state === 'open' ? 0 : 1) - (b.state === 'open' ? 0 : 1) || a.createdAt - b.createdAt
 
 /**
- * Chains each repository's PRs by base -> head. A chain splits into a new stack where a branch
- * has more than one PR on top of it, and where a PR's Linear keys share nothing with its
- * parent's (a new ticket starts a new stack). Split stacks remember the PR they sit on.
+ * Chains each repository's PRs by base -> head, as Graphite and GitHub stacks do. Where a branch
+ * has more than one PR on top of it, the oldest continues the stack and each other starts its own
+ * stack "on top of" that PR. Stacks keep their PRs bottom-up.
  */
 export function buildStacks(prs: Pr[]): PrStack[] {
   const stacks: PrStack[] = []
@@ -156,7 +196,7 @@ export function buildStacks(prs: Pr[]): PrStack[] {
 
   for (const repoPrs of byRepo.values()) {
     const byHead = new Map<string, Pr>()
-    for (const pr of [...repoPrs].sort(byAge)) if (!byHead.has(pr.head)) byHead.set(pr.head, pr)
+    for (const pr of [...repoPrs].sort(headPriority)) if (!byHead.has(pr.head)) byHead.set(pr.head, pr)
     const children = new Map<number, Pr[]>()
     const parentOf = new Map<number, Pr>()
     for (const pr of repoPrs) {
@@ -165,86 +205,110 @@ export function buildStacks(prs: Pr[]): PrStack[] {
       parentOf.set(pr.number, parent)
       children.set(parent.number, [...(children.get(parent.number) ?? []), pr])
     }
-    for (const list of children.values()) list.sort(byAge)
+    for (const list of children.values()) list.sort(oldestFirst)
 
-    // A PR starts a stack when it has no parent, is not its parent's first child, or changes ticket.
     const continues = (pr: Pr): boolean => {
       const parent = parentOf.get(pr.number)
-      if (!parent) return false
-      if (children.get(parent.number)?.[0] !== pr) return false
-      if (pr.keys.length > 0 && parent.keys.length > 0 && !shareKey(pr.keys, parent.keys)) return false
-      return true
+      return Boolean(parent && children.get(parent.number)?.[0] === pr)
     }
 
-    for (const start of repoPrs.filter((pr) => !continues(pr))) {
+    const starts = repoPrs.filter((pr) => !continues(pr))
+    const stackOf = new Map<number, string>()
+    const built: { chain: Pr[]; id: string }[] = []
+    for (const start of starts) {
       const chain = [start]
       const seen = new Set([start.number])
       for (;;) {
         const next = children.get(chain.at(-1)!.number)?.[0]
-        if (!next || seen.has(next.number) || !continues(next)) break
+        if (!next || seen.has(next.number)) break
         seen.add(next.number)
         chain.push(next)
       }
-      const keys = [...new Set(chain.flatMap((p) => p.keys))].sort()
+      const id = `${start.repoFull}#${start.number}`
+      for (const pr of chain) stackOf.set(pr.number, id)
+      built.push({ chain, id })
+    }
+    for (const { chain, id } of built) {
+      const parent = parentOf.get(chain[0].number)
       stacks.push({
-        id: `${start.repoFull}#${start.number}`,
+        id,
         name: stackName(chain),
-        repo: start.repo,
-        repoFull: start.repoFull,
+        repo: chain[0].repo,
+        repoFull: chain[0].repoFull,
         prs: chain,
-        onTopOf: parentOf.get(start.number)?.number ?? null,
-        keys,
+        onTopOf: parent ? { number: parent.number, url: parent.url, stackId: stackOf.get(parent.number) ?? '' } : null,
+        trunk: chain[0].base,
+        keys: [...new Set(chain.flatMap((p) => p.keys))].sort(),
         createdAt: Math.min(...chain.map((p) => p.createdAt)),
+        latestAt: Math.max(...chain.map((p) => p.createdAt)),
         waiting: chain.filter((p) => p.status.kind === 'waiting').length
       })
     }
   }
-  return stacks.sort(byAge)
+  return stacks.sort(newestFirst)
 }
 
-/** Joins stacks that share a Linear key or sit on one another; oldest initiative first. */
-export function buildInitiatives(stacks: PrStack[]): Initiative[] {
-  const parent = stacks.map((_, i) => i)
-  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])))
-  const join = (a: number, b: number) => {
-    const ra = find(a)
-    const rb = find(b)
-    if (ra !== rb) parent[Math.max(ra, rb)] = Math.min(ra, rb)
-  }
-  stacks.forEach((s, i) => {
-    stacks.forEach((t, j) => {
-      if (j <= i) return
-      if (shareKey(s.keys, t.keys)) join(i, j)
-      const sitsOn = (a: PrStack, b: PrStack) =>
-        a.onTopOf !== null && a.repoFull === b.repoFull && b.prs.some((p) => p.number === a.onTopOf)
-      if (sitsOn(s, t) || sitsOn(t, s)) join(i, j)
-    })
-  })
-  const groups = new Map<number, PrStack[]>()
-  stacks.forEach((s, i) => groups.set(find(i), [...(groups.get(find(i)) ?? []), s]))
-
-  return [...groups.values()]
-    .map((group) => {
-      const sorted = [...group].sort(byAge)
-      const keys = [...new Set(sorted.flatMap((s) => s.keys))].sort()
-      return {
-        id: sorted[0].id,
-        name: initiativeName(sorted),
-        keys,
-        stacks: sorted,
-        createdAt: sorted[0].createdAt
+/** The key most of the stack's PRs carry; a tie goes to the key its bottom-most PR names first. */
+export function majorityKey(stack: PrStack): string | null {
+  const counts = new Map<string, number>()
+  for (const pr of stack.prs) for (const key of pr.keys) counts.set(key, (counts.get(key) ?? 0) + 1)
+  let best: string | null = null
+  let bestCount = 0
+  for (const pr of stack.prs) {
+    for (const key of pr.keys) {
+      const n = counts.get(key)!
+      if (n > bestCount) {
+        best = key
+        bestCount = n
       }
-    })
-    .sort(byAge)
+    }
+  }
+  return best
 }
 
-function initiativeName(stacks: PrStack[]): string {
-  if (stacks.length === 1) return stacks[0].name
-  const words = commonPrefix(stacks.map((s) => s.name.split(' ')))
-  return words.length ? words.join(' ') : stacks[0].name
+export const NO_TICKET = 'no-ticket'
+
+/** One initiative per Linear key (a whole stack joins its majority key's), "No ticket" last. */
+export function buildInitiatives(stacks: PrStack[]): Initiative[] {
+  const groups = new Map<string, PrStack[]>()
+  for (const stack of stacks) {
+    const key = majorityKey(stack) ?? NO_TICKET
+    groups.set(key, [...(groups.get(key) ?? []), stack])
+  }
+  const initiatives = [...groups.entries()].map(([key, group]): Initiative => {
+    const sorted = [...group].sort(newestFirst)
+    const prs = sorted.flatMap((s) => s.prs)
+    const oldest = [...prs].sort(oldestFirst)[0]
+    const others = [...new Set(prs.flatMap((p) => p.keys))].filter((k) => k !== key).sort()
+    return {
+      id: key,
+      name: key === NO_TICKET ? 'No ticket' : key,
+      title: key === NO_TICKET ? '' : cleanTitle(oldest.title),
+      keys: key === NO_TICKET ? [] : [key, ...others],
+      stacks: sorted,
+      createdAt: Math.min(...sorted.map((s) => s.createdAt)),
+      latestAt: Math.max(...sorted.map((s) => s.latestAt))
+    }
+  })
+  return initiatives.sort((a, b) =>
+    a.id === NO_TICKET ? 1 : b.id === NO_TICKET ? -1 : newestFirst(a, b)
+  )
 }
 
-export function buildSnapshot(login: string, raw: RawPr[], now = Date.now()): Snapshot {
+export function buildSnapshot(
+  login: string,
+  raw: RawPr[],
+  filters: Filters,
+  search: string,
+  now = Date.now()
+): Snapshot {
   const prs = raw.filter((r) => r && typeof r.number === 'number').map(toPr)
-  return { login, fetchedAt: now, total: prs.length, initiatives: buildInitiatives(buildStacks(prs)) }
+  return {
+    login,
+    fetchedAt: now,
+    total: prs.length,
+    initiatives: buildInitiatives(buildStacks(prs)),
+    filters,
+    search
+  }
 }

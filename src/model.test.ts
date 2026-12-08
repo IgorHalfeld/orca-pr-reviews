@@ -1,39 +1,62 @@
 import { assert, test } from 'orca/testing'
-import { FETCHED_AT, LOGIN, RAW_PRS } from './fixtures'
-import { buildSnapshot, cleanTitle, linearKeys } from './model'
+import { FETCHED_AT, FILTERS, LOGIN, RAW_PRS, SEARCH } from './fixtures'
+import { buildSnapshot, cleanTitle, linearKeys, searchQuery } from './model'
 
-const snap = buildSnapshot(LOGIN, RAW_PRS, FETCHED_AT)
+const snap = buildSnapshot(LOGIN, RAW_PRS, FILTERS, SEARCH, FETCHED_AT)
 const stacks = snap.initiatives.flatMap((i) => i.stacks)
+const byNumber = new Map(stacks.flatMap((s) => s.prs).map((p) => [p.number, p]))
 
-test('chains base -> head into stacks, splitting where the ticket changes', () => {
-  assert.equal(snap.total, 8)
+test('builds the GitHub search from the filters', () => {
+  assert.equal(searchQuery(FILTERS, FETCHED_AT), SEARCH)
+  assert.equal(
+    searchQuery({ account: 'org:TIKR-com', range: '30d', from: '', to: '', state: 'open' }, FETCHED_AT),
+    'author:@me is:pr archived:false is:open org:TIKR-com created:>=2026-11-07 sort:created-desc'
+  )
+  assert.match(searchQuery({ ...FILTERS, account: 'user:IgorHalfeld', range: '7d' }, FETCHED_AT), / user:IgorHalfeld created:>=2026-11-30 /)
+  assert.match(searchQuery({ ...FILTERS, range: 'custom', from: '2026-10-01', to: '2026-10-31' }), / created:2026-10-01\.\.2026-10-31 /)
+  assert.match(searchQuery({ ...FILTERS, range: 'custom', from: '2026-10-01', to: '' }), / created:>=2026-10-01 /)
+  assert.throws(() => searchQuery({ ...FILTERS, range: 'custom', from: '10/1/26', to: '' }), /YYYY-MM-DD/)
+  assert.throws(() => searchQuery({ ...FILTERS, account: 'org:bad name' }), /Unknown account/)
+})
+
+test('chains base -> head into stacks and splits a fan-out', () => {
+  assert.equal(snap.total, 14)
   const ui = stacks.filter((s) => s.repo === 'tikr-admin-ui')
   assert.deepEqual(
-    ui.map((s) => s.prs.map((p) => p.number)),
-    [[171, 172, 173, 180], [187, 188], [212]]
-  )
-  assert.deepEqual(ui.map((s) => s.onTopOf), [null, 180, 188])
-  assert.equal(ui[0].name, 'Insights UI')
-  assert.equal(ui[0].waiting, 4)
-  assert.equal(ui[2].name, 'Name the Escape Code Rule on the Run Page')
-})
-
-test('groups stacks into initiatives by Linear key and stacking, oldest first', () => {
-  assert.deepEqual(
-    snap.initiatives.map((i) => [i.name, i.keys, i.stacks.length]),
+    ui.map((s) => [s.name, s.prs.map((p) => p.number), s.onTopOf?.number ?? null, s.trunk]),
     [
-      ['Insights UI', ['DEV-2182', 'DEV-2185'], 3],
-      ['Movers Story Check Hand-Over', ['DEV-2699'], 1]
+      ['Insights UI', [171, 172, 173, 180, 187, 188, 212], null, 'develop'],
+      ['Batches', [175, 176], 172, 'feat/macuna/insights-ui-02-models-prompts']
     ]
   )
+  assert.equal(ui[1].onTopOf?.stackId, ui[0].id)
 })
 
-test('labels review status and counts answered threads', () => {
-  const byNumber = new Map(stacks.flatMap((s) => s.prs).map((p) => [p.number, p]))
+test('groups by majority Linear key, newest first, No ticket last', () => {
+  assert.deepEqual(
+    snap.initiatives.map((i) => [i.name, i.stacks.map((s) => s.prs[0].number)]),
+    [
+      ['DEV-2699', [2159]],
+      ['DEV-2182', [171, 175]],
+      ['DEV-2185', [2170]],
+      ['FE-1306', [1563]],
+      ['No ticket', [5]]
+    ]
+  )
+  const dev2182 = snap.initiatives[1]
+  assert.equal(dev2182.title, 'Add the Insights Module Skeleton')
+  assert.deepEqual(dev2182.keys, ['DEV-2182', 'DEV-2185'])
+  assert.deepEqual(snap.initiatives[0].keys, ['DEV-2699', 'DEV-2700'])
+  assert.deepEqual(snap.initiatives[4].keys, [])
+})
+
+test('labels review status, state and threads', () => {
   assert.equal(byNumber.get(171)!.status.label, 'Waiting on willedouglas')
   assert.equal(byNumber.get(187)!.status.label, 'Draft')
   assert.equal(byNumber.get(212)!.status.label, 'Approved · willedouglas')
   assert.equal(byNumber.get(2159)!.status.kind, 'changes')
+  assert.equal(byNumber.get(5)!.status.label, 'Review required')
+  assert.deepEqual([byNumber.get(1563)!.state, byNumber.get(1563)!.status.label], ['merged', 'Merged'])
   assert.deepEqual(byNumber.get(173)!.threads, { total: 12, resolved: 0, answered: 11, unanswered: 1 })
 })
 

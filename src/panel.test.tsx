@@ -1,57 +1,98 @@
 // `orca plugin test .` runs this in Node with the same runtime and checks Orca uses.
 import { assert, mockHost, mount, test } from 'orca/testing'
-import { FETCHED_AT, LOGIN, RAW_PRS } from './fixtures'
+import { FILTERS, LOGIN, RAW_PRS, SEARCH } from './fixtures'
 import { buildSnapshot } from './model'
 import * as panel from './panel'
 
-const snapshot = { ...buildSnapshot(LOGIN, RAW_PRS, FETCHED_AT), fetchedAt: Date.now() }
+const snapshot = buildSnapshot(LOGIN, RAW_PRS, FILTERS, SEARCH, Date.now())
+const accounts = { login: LOGIN, orgs: ['TIKR-com'] }
+const bots = [{ name: 'Chad PR Review', specialty: '', paused: false }]
 
-test('draws the cached snapshot without fetching, and opens a PR on press', async () => {
-  let fetches = 0
-  const host = mockHost({
-    storage: { snapshot: snapshot as never },
-    requests: { 'prs.list': () => (fetches++, { snapshot, error: null }) }
+function host(extra: { requests?: Record<string, (input: never) => unknown>; storage?: Record<string, unknown> } = {}) {
+  return mockHost({
+    storage: { snapshot, filters: FILTERS, accounts, bots, ...extra.storage } as never,
+    requests: { 'prs.bots': () => ({ bots, error: null }), ...extra.requests } as never
   })
-  const view = await mount(panel, { host })
+}
+
+test('draws the cached snapshot as initiatives, chains and single rows', async () => {
+  let fetches = 0
+  const h = host({ requests: { 'prs.list': () => (fetches++, { snapshot, error: null }) } })
+  const view = await mount(panel, { host: h })
   assert.equal(fetches, 0)
   assert.ok(view.find({ type: 'Heading', text: 'My PRs' }))
-  assert.ok(view.find({ type: 'Heading', text: 'Insights UI' }))
-  assert.ok(view.find({ text: /4 of 4 waiting for review/ }))
-  assert.ok(view.find({ text: 'Waiting on willedouglas' }))
-  assert.ok(view.find({ text: 'Approved · willedouglas' }))
+  assert.deepEqual(
+    view.findAll({ type: 'Heading' }).map((h) => h.text),
+    ['My PRs', 'DEV-2699', 'Movers Story Check Hand-Over', 'DEV-2182', 'Insights UI', 'Batches', 'DEV-2185', 'FE-1306', 'No ticket']
+  )
+  // Top of the stack first, trunk last.
+  const positions = view.findAll({ text: /^\d+\/7$/ }).map((n) => n.text)
+  assert.deepEqual(positions, ['7/7', '6/7', '5/7', '4/7', '3/7', '2/7', '1/7'])
+  assert.ok(view.find({ text: /Trunk develop/ }))
+  assert.ok(view.find({ text: 'Merged' }))
 
   await view.press({ text: /^#171 · / })
-  assert.deepEqual(host.callsOf('shell.openExternal').length, 1)
+  assert.equal(h.callsOf('shell.openExternal').length, 1)
 
-  await view.press({ text: 'Refresh' })
-  assert.equal(fetches, 1)
+  await view.press({ label: 'Collapse Insights UI' })
+  assert.equal(view.find({ text: '7/7' }), null)
+  assert.ok(view.find({ text: /4 waiting · 1 approved · 2 draft/ }))
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
   await view.unmount()
 })
 
+test('changing a filter refetches with it and remembers it', async () => {
+  const asked: unknown[] = []
+  const h = host({ requests: { 'prs.list': (input: never) => (asked.push(input), { snapshot, error: null }) } })
+  const view = await mount(panel, { host: h })
+  await view.select({ label: 'Account' }, 'org:TIKR-com')
+  assert.deepEqual(asked, [{ filters: { ...FILTERS, account: 'org:TIKR-com' } }])
+  assert.equal((h.data().storage.filters as { account: string }).account, 'org:TIKR-com')
+
+  await view.select({ label: 'Created' }, 'custom')
+  assert.equal(asked.length, 1) // waits for Apply
+  await view.type({ label: 'From' }, '2026-10-01')
+  await view.press({ text: 'Apply' })
+  assert.equal((asked[1] as { filters: { range: string; from: string } }).filters.from, '2026-10-01')
+  await view.unmount()
+})
+
 test('fetches on open with no cache and shows a gh error', async () => {
-  const host = mockHost({
-    requests: {
-      'prs.list': () => ({ snapshot: null, error: { code: 'gh_missing', message: 'The GitHub CLI (gh) is not installed.' } })
-    }
+  const view = await mount(panel, {
+    host: mockHost({
+      requests: {
+        'prs.list': () => ({ snapshot: null, error: { code: 'gh_missing', message: 'The GitHub CLI (gh) is not installed.' } }),
+        'prs.accounts': () => ({ accounts: null, error: null }),
+        'prs.bots': () => ({ bots: [], error: null })
+      }
+    })
   })
-  const view = await mount(panel, { host })
   assert.ok(view.find({ type: 'Callout' }))
   assert.ok(view.find({ text: 'The GitHub CLI (gh) is not installed.' }))
   assert.deepEqual(view.errors, [])
   await view.unmount()
 })
 
-test('Start Review asks the worker to launch an agent for the stack', async () => {
+test('Start Review and Address use the remembered target and agent', async () => {
   const launched: unknown[] = []
-  const host = mockHost({
-    storage: { snapshot: snapshot as never },
-    requests: { 'prs.launch': (input) => (launched.push(input), { terminalId: 't1', workspace: 'compare' }) }
-  })
-  const view = await mount(panel, { host })
-  await view.press({ text: 'Start Review' })
-  assert.deepEqual(launched, [{ stackId: snapshot.initiatives[0].stacks[0].id, action: 'review' }])
-  assert.ok(view.find({ text: 'Agent started in compare.' }))
+  const h = host({ requests: { 'prs.launch': (input: never) => (launched.push(input), { message: 'Sent to Chad PR Review.' }) } })
+  const view = await mount(panel, { host: h })
+  const stackId = snapshot.initiatives[1].stacks[0].id
+  await view.select({ label: 'Review with' }, 'bot:Chad PR Review')
+  await view.select({ label: 'Agent' }, 'codex')
+  const reviews = view.findAll({ text: 'Start Review', role: 'button' })
+  await view.press(reviews[1]) // DEV-2182's Insights UI stack (DEV-2699's is first)
+  assert.deepEqual(launched.at(-1), { stackId, action: 'review', agent: 'codex', target: 'bot:Chad PR Review' })
+  assert.ok(view.find({ text: 'Sent to Chad PR Review.' }))
+  assert.equal(h.data().storage.reviewTarget, 'bot:Chad PR Review')
+  assert.equal(h.data().storage.addressAgent, 'codex')
   await view.unmount()
+})
+
+test('opens the newest initiatives within the PR budget and remembers toggles', () => {
+  const big = (id: string, prs: number) => ({ id, stacks: [{ prs: Array.from({ length: prs }) }] }) as never
+  const list = [big('a', 30), big('b', 15), big('c', 5), big('d', 50)]
+  assert.deepEqual([...panel.openInitiatives(list, {})], ['a', 'c'])
+  assert.deepEqual([...panel.openInitiatives(list, { a: false, d: true })], ['b', 'c', 'd'])
 })
