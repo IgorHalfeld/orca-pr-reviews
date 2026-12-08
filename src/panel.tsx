@@ -54,8 +54,12 @@ const filters = atom<Filters>('filters', DEFAULT_FILTERS)
 const addressAgent = atom<AgentKind>('addressAgent', 'claude')
 const reviewTarget = atom<ReviewTarget>('reviewTarget', 'agent')
 
+/** Keys the person changed in this run: the stored value loading late must not undo them. */
+const touched = new Set<string>()
+
 /** Sets the atom and stores the value under the same key. */
 function remember<T>(target: typeof filters | typeof addressAgent | typeof reviewTarget, key: string, value: T): void {
+  touched.add(key)
   set(target as never, value as never)
   void storage.set(key, value as never).catch(() => {})
 }
@@ -140,14 +144,15 @@ async function launch(stack: PrStack, action: StackAction): Promise<void> {
 const isObject = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v)
 
 export function setup(ctx: PanelContext): void {
+  touched.clear()
   void (async () => {
     const [cachedSnap, cachedAccounts, cachedBots, savedFilters, savedAgent, savedTarget] = await Promise.all(
       ['snapshot', 'accounts', 'bots', 'filters', 'addressAgent', 'reviewTarget'].map((k) => storage.get(k).catch(() => null))
     )
     if (ctx.signal.aborted) return
-    if (isObject(savedFilters)) set(filters, { ...DEFAULT_FILTERS, ...(savedFilters as Partial<Filters>) })
-    if (savedAgent === 'claude' || savedAgent === 'codex') set(addressAgent, savedAgent)
-    if (typeof savedTarget === 'string' && (savedTarget === 'agent' || savedTarget.startsWith('bot:'))) {
+    if (isObject(savedFilters) && !touched.has('filters')) set(filters, { ...DEFAULT_FILTERS, ...(savedFilters as Partial<Filters>) })
+    if ((savedAgent === 'claude' || savedAgent === 'codex') && !touched.has('addressAgent')) set(addressAgent, savedAgent)
+    if (!touched.has('reviewTarget') && typeof savedTarget === 'string' && (savedTarget === 'agent' || savedTarget.startsWith('bot:'))) {
       set(reviewTarget, savedTarget as ReviewTarget)
     }
     if (isObject(cachedSnap)) set(snapshot, cachedSnap as unknown as Snapshot)

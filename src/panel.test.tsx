@@ -96,3 +96,26 @@ test('opens the newest initiatives within the PR budget and remembers toggles', 
   assert.deepEqual([...panel.openInitiatives(list, {})], ['a', 'c'])
   assert.deepEqual([...panel.openInitiatives(list, { a: false, d: true })], ['b', 'c', 'd'])
 })
+
+test('reopening the panel restores the saved filters, agent and review target', async () => {
+  const asked: { filters: { account: string; range: string; from: string; state: string } }[] = []
+  const h = host({ requests: { 'prs.list': (input: never) => (asked.push(input), { snapshot, error: null }) } })
+  let view = await mount(panel, { host: h })
+  await view.select({ label: 'Agent' }, 'codex') // drawn while the cached snapshot matches
+  await view.select({ label: 'Account' }, 'org:TIKR-com')
+  await view.select({ label: 'State' }, 'open')
+  await view.select({ label: 'Created' }, 'custom')
+  await view.type({ label: 'From' }, '2026-10-01')
+  await view.press({ text: 'Apply' })
+  await view.unmount()
+
+  view = await mount(panel, { host: h })
+  assert.equal(view.valueOf({ label: 'Account' }), 'org:TIKR-com')
+  assert.equal(view.valueOf({ label: 'State' }), 'open')
+  assert.equal(view.valueOf({ label: 'Created' }), 'custom')
+  assert.equal(view.valueOf({ label: 'From' }), '2026-10-01')
+  assert.equal(h.data().storage.addressAgent, 'codex')
+  // The saved filters drive the fetch on reopen.
+  assert.deepEqual(asked.at(-1)!.filters, { account: 'org:TIKR-com', range: 'custom', from: '2026-10-01', to: '', state: 'open' })
+  await view.unmount()
+})
