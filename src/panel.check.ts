@@ -2,6 +2,7 @@
 // The worker's CLI calls are stubbed so check never runs the real gh or orca.
 import { defineCheck } from 'orca/testing'
 import { buildSnapshot } from './domain/initiatives'
+import { DEMO_ACCOUNTS, DEMO_BOTS, DEMO_FILTERS, demoSnapshot } from './test/demo'
 import { FETCHED_AT, FILTERS, LOGIN, RAW_PRS, SEARCH } from './test/fixtures'
 
 const snapshot = buildSnapshot(LOGIN, RAW_PRS, FILTERS, SEARCH, FETCHED_AT)
@@ -26,7 +27,24 @@ const many = buildSnapshot(
   FETCHED_AT
 )
 
+const demo = demoSnapshot()
+
 export default defineCheck({
+  // The README screenshot: `orca plugin shot . --scenario demo`. Made-up org, people and tickets.
+  demo: {
+    storage: {
+      snapshot: demo as never,
+      filters: DEMO_FILTERS as never,
+      accounts: DEMO_ACCOUNTS as never,
+      bots: DEMO_BOTS as never,
+      agentModels: { claude: 'claude-opus-5-5', codex: '' } as never
+    },
+    requests: {
+      'prs.list': () => ({ snapshot: demo, error: null }),
+      'prs.accounts': () => ({ accounts: DEMO_ACCOUNTS, error: null }),
+      'prs.bots': () => ({ bots: DEMO_BOTS, error: null })
+    }
+  },
   many: {
     storage: { snapshot: many as never, filters: FILTERS as never },
     requests: { ...side, 'prs.list': () => ({ snapshot: many, error: null }) }
