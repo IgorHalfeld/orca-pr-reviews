@@ -3,9 +3,9 @@
   "id": "orca-pr-reviews",
   "name": "PR Reviews",
   "version": "0.1.0",
-  "description": "A sidebar panel and the worker that answers it.",
+  "description": "Your open GitHub PRs grouped into stacks and initiatives, with review state, and buttons that start an agent on a stack.",
   "engines": {
-    "orca": ">=1.4.246"
+    "orca": ">=1.4.259"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
@@ -13,9 +13,9 @@
   "contributes": {
     "panels": [
       {
-        "id": "orca-pr-reviews",
-        "title": "PR Reviews",
-        "icon": "blocks",
+        "id": "my-prs",
+        "title": "My PRs",
+        "icon": "branch",
         "entry": "src/panel.tsx",
         "ui": "components"
       }
@@ -24,6 +24,12 @@
   "capabilities": [
     {
       "kind": "storage:own"
+    },
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "agent:launch"
     }
   ]
 }
