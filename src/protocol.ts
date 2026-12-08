@@ -4,7 +4,7 @@ export type StatusKind = 'draft' | 'approved' | 'waiting' | 'changes' | 'open'
 
 export interface PrStatus {
   kind: StatusKind
-  /** "Draft", "Approved · alice, bob", "Waiting on carol", "Changes requested", "No reviewers". */
+  /** "Draft", "Approved · alice, bob", "Waiting on carol", "Changes requested", "Review required" or "No reviewers". */
   label: string
 }
 

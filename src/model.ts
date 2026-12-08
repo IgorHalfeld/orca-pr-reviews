@@ -70,7 +70,7 @@ export function prStatus(raw: RawPr): PrStatus {
     return { kind: 'approved', label: approvers.length ? `Approved · ${approvers.join(', ')}` : 'Approved' }
   }
   if (requested.length > 0) return { kind: 'waiting', label: `Waiting on ${requested.join(', ')}` }
-  return { kind: 'open', label: 'No reviewers' }
+  return { kind: 'open', label: raw.reviewDecision === 'REVIEW_REQUIRED' ? 'Review required' : 'No reviewers' }
 }
 
 export function toPr(raw: RawPr): Pr {
