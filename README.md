@@ -4,6 +4,10 @@ A sidebar panel for [Orca](https://github.com/stablyai/orca) that shows the GitH
 you authored, grouped by Linear ticket and drawn as stacks, with buttons that start an agent on a
 stack or hand it to an Orca bot for review.
 
+![The My PRs panel with made-up data: tickets APP-150, APP-142 and APP-137, a single PR and two stacks drawn top first down to the trunk](docs/screenshot.png)
+
+<sub>Screenshot of the `demo` scenario in `src/test/demo.ts`: the org, people and tickets are made up.</sub>
+
 > [!WARNING]
 > **This plugin is vibe coded.** It was built almost entirely by AI agents, reviewed lightly and
 > tested mostly with unit tests and stand-in data. It runs its own Node.js code with your user
@@ -96,6 +100,7 @@ transpiles the TypeScript and TSX when it loads them.
 | `orca plugin test . --json`          | Runs the tests in Node. `gh` and `orca` are stubbed.                 |
 | `orca plugin check . --json`         | Renders the panel for each scenario in `src/panel.check.ts`.          |
 | `orca plugin validate . --json`      | Checks the manifest the way Orca loads it.                           |
+| `orca plugin shot . --scenario demo --theme dark --width 960 --out docs/screenshot.png --json` | Redraws the README screenshot from made-up data (Orca's window must be minimized). |
 | `npx -p typescript tsc -p .`         | Type-checks against the typings Orca writes to `.orca/types/`.       |
 | `orca plugin dev request . prs.list --data '{"filters":{"account":"all","range":"30d","from":"","to":"","state":"open"}}'` | Calls the worker as the panel does. |
 
@@ -126,6 +131,7 @@ src/
     format.ts, options.ts text, tones and select options
     components/           FilterBar, PrParts, StackActions, Stacks, Initiatives
   test/fixtures.ts        sample PRs for tests and checks
+  test/demo.ts            made-up PRs for the README screenshot
 ```
 
 The panel never runs programs itself: it asks the worker with `plugin.request` (`prs.list`,
