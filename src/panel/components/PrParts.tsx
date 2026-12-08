@@ -48,15 +48,18 @@ export function OnTopOf({ stack }: { stack: PrStack }) {
   )
 }
 
-/** The rail beside a chain row: a line in from above, the status dot, a line on down. */
+/**
+ * The rail beside a chain row: a line in from above, the status dot, a line on down. The lines are
+ * 2px boxes drawn by their border, since a muted background does not show on a card.
+ */
 function Rail({ tone, dot, top, bottom }: { tone: Tone; dot: string; top: boolean; bottom: boolean }) {
   return (
     <Box width={20} shrink={false} align="center">
-      <Box width={2} height={10} background={top ? 'muted' : 'none'} />
+      <Box width={2} height={10} border={top} />
       <Text {...toneProps(tone)} weight="semibold">
         {dot}
       </Text>
-      <Box width={2} grow minHeight={10} background={bottom ? 'muted' : 'none'} />
+      <Box width={2} grow minHeight={10} border={bottom} />
     </Box>
   )
 }

@@ -142,3 +142,17 @@ test('picks a model per agent, accepts a custom id, and sends it with the launch
   assert.equal(view.valueOf({ label: 'Address model' }), 'gpt-5-codex')
   await view.unmount()
 })
+
+test('single PRs get the same actions as stacks; Address is disabled without comments', async () => {
+  const view = await mount(panel, { host: host() })
+  const open = openInitiatives(snapshot.initiatives, {})
+  const shown = snapshot.initiatives.filter((i) => open.has(i.id)).flatMap((i) => i.stacks)
+  const addresses = view.findAll({ role: 'button', text: 'Address review comments' })
+  assert.equal(view.findAll({ role: 'button', text: 'Start Review' }).length, shown.length)
+  assert.equal(addresses.length, shown.length)
+  // #2170 (DEV-2185) is a single PR with no threads.
+  const disabled = addresses.filter((b) => b.disabled)
+  assert.ok(disabled.length >= 1)
+  assert.deepEqual(view.errors, [])
+  await view.unmount()
+})

@@ -5,7 +5,7 @@ import type { PrStack } from '../../protocol'
 import { reviewLine, STATUS, statusSummary, toneProps } from '../format'
 import { collapsed } from '../state'
 import { ChainRow, LaunchNotice, OnTopOf, PrMeta, PrTitle, TrunkRow } from './PrParts'
-import { CompactActions, CustomModelField, StackActions } from './StackActions'
+import { CustomModelField, StackActions } from './StackActions'
 
 export function StackCard({ stack }: { stack: PrStack }) {
   const isCollapsed = Boolean(read(collapsed)[stack.id])
@@ -52,7 +52,7 @@ export function StackCard({ stack }: { stack: PrStack }) {
   )
 }
 
-/** A PR that is not part of a stack. */
+/** A PR that is not part of a stack: one row, with the same actions as a stack card. */
 export function SinglePr({ stack }: { stack: PrStack }) {
   const pr = stack.prs[0]
   const s = STATUS[pr.status.kind]
@@ -70,8 +70,9 @@ export function SinglePr({ stack }: { stack: PrStack }) {
           </Row>
         </Box>
         <PrMeta pr={pr} />
-        <CompactActions stack={stack} />
       </Box>
+      <StackActions stack={stack} />
+      <CustomModelField stackId={stack.id} />
       <LaunchNotice stack={stack} />
     </Box>
   )

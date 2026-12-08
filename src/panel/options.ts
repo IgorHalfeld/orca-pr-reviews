@@ -60,10 +60,6 @@ export function modelOptions(agent: AgentKind, current: string): Option[] {
   return options
 }
 
-/** " (Opus 5.5)" for a chosen model, "" for the agent's default. */
-export const modelSuffix = (agent: AgentKind, model: string) =>
-  model ? ` (${MODEL_PRESETS[agent].find((p) => p.value === model)?.label ?? model})` : ''
-
 /**
  * Initiatives open by default, newest first, until this many PRs are drawn: Orca refuses a render
  * past 5000 nodes, and "All states" over three months can be hundreds of PRs.
