@@ -1,7 +1,7 @@
 // The pieces of a PR row: title link, meta, the chain rail, and the trunk at the bottom of a stack.
 import { Badge, Box, Link, read, Row, shell, Text, type Tone } from 'orca'
 import type { Pr, PrStack } from '../../protocol'
-import { shortDate, STATUS, toneProps } from '../format'
+import { authorOf, shortDate, STATUS, toneProps } from '../format'
 import { launches } from '../state'
 
 function Comments({ pr }: { pr: Pr }) {
@@ -64,7 +64,7 @@ function Rail({ tone, dot, top, bottom }: { tone: Tone; dot: string; top: boolea
   )
 }
 
-export function ChainRow({ pr, position, count, first }: { pr: Pr; position: number; count: number; first: boolean }) {
+export function ChainRow({ pr, position, count, first, showAuthor }: { pr: Pr; position: number; count: number; first: boolean; showAuthor: boolean }) {
   const s = STATUS[pr.status.kind]
   return (
     <Box direction="row" gap="sm" align="stretch">
@@ -75,7 +75,7 @@ export function ChainRow({ pr, position, count, first }: { pr: Pr; position: num
         </Box>
         <Box grow gap="xs" minWidth={220}>
           <PrTitle pr={pr} />
-          <Text muted size="xs">{`${pr.base} ← ${pr.head}`}</Text>
+          <Text muted size="xs">{`${showAuthor ? `by ${authorOf(pr)} · ` : ''}${pr.base} ← ${pr.head}`}</Text>
         </Box>
         <PrMeta pr={pr} />
       </Box>

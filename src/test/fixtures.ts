@@ -77,8 +77,27 @@ export const RAW_PRS: RawPr[] = [
   })
 ]
 
+// Open PRs by other people that ask for your review (directly or through a team).
+const by = (login: string) => ({ author: { login } })
+const TERMINAL = { name: 'terminal-nuxt2', nameWithOwner: 'TIKR-com/terminal-nuxt2' }
+const MOVERS = 'feat/willedouglas/dev-2710-movers'
+export const REVIEW_RAW_PRS: RawPr[] = [
+  // A stack of two in cdk-backend.
+  pr(2164, 'DEV-2710 - Movers Cache Table', 'develop', `${MOVERS}-01-cache`, 28, { ...by('willedouglas'), repository: BACKEND, waiting: [ME] }),
+  pr(2165, 'DEV-2710 - Movers Cache Warmup Job', `${MOVERS}-01-cache`, `${MOVERS}-02-warmup`, 29, { ...by('willedouglas'), repository: BACKEND, waiting: [ME], open: 1 }),
+  // A team request, and a PR with no ticket.
+  pr(2189, 'FE-1400: Watchlist Bulk Edit', 'develop', 'feat/watchlist-bulk-edit', 24, {
+    ...by('bobby'),
+    repository: TERMINAL,
+    reviewRequests: { nodes: [{ requestedReviewer: { slug: 'frontend' } }] }
+  }),
+  pr(2115, 'Bump the chart library', 'develop', 'chore/bump-charts', 1, { ...by('bobby'), repository: TERMINAL, waiting: [ME] })
+]
+
 /** A login, fetch time and filters that make a stable snapshot. */
 export const LOGIN = ME
 export const FETCHED_AT = Date.UTC(2026, 11, 7, 12)
 export const FILTERS: Filters = { account: 'all', range: '90d', from: '', to: '', state: 'all' }
 export const SEARCH = 'author:@me is:pr archived:false created:>=2026-09-08 sort:created-desc'
+export const REVIEW_FILTERS: Filters = { ...FILTERS, state: 'open' }
+export const REVIEW_SEARCH = 'review-requested:@me is:pr archived:false is:open created:>=2026-09-08 sort:created-desc'

@@ -3,7 +3,7 @@
 import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
 import { buildSnapshot } from './domain/initiatives'
 import { botHandoff, stackPrompt } from './domain/prompts'
-import { FETCHED_AT, FILTERS, LOGIN, RAW_PRS, SEARCH } from './test/fixtures'
+import { FETCHED_AT, FILTERS, LOGIN, RAW_PRS, REVIEW_FILTERS, REVIEW_RAW_PRS, REVIEW_SEARCH, SEARCH } from './test/fixtures'
 import * as main from './worker'
 import { setRunner, type Run } from './worker/exec'
 import { fetchSnapshot, GhError } from './worker/github'
@@ -37,6 +37,29 @@ test('fetchSnapshot pages through gh with the filters search', async () => {
   assert.ok(fake.calls[0][1].includes(`q=${SEARCH}`))
   assert.equal(snap.total, 14)
   assert.deepEqual(snap.filters, FILTERS)
+})
+
+test('prs.list fetches review requests with their own search and keeps them apart', async () => {
+  const fake = fakeRunner((_f, args) => (args.some((a) => a.startsWith('q=review-requested:@me')) ? page(REVIEW_RAW_PRS, false, null) : page(RAW_PRS, false, null)))
+  setRunner(fake.run)
+  const host = mockHost()
+  const worker = await mountWorker(main, { host })
+  const review = await worker.request('prs.list', { filters: FILTERS, kind: 'review' })
+  assert.equal(review.error, null)
+  assert.equal(review.snapshot!.total, 4)
+  assert.ok(fake.calls[0][1].some((a) => a.startsWith('q=review-requested:@me is:pr archived:false is:open ')))
+  assert.deepEqual(review.snapshot!.filters, REVIEW_FILTERS) // State is always "open" here
+  const mine = await worker.request('prs.list', { filters: FILTERS })
+  assert.equal(mine.snapshot!.total, 14)
+  assert.equal((host.data().storage.reviewSnapshot as { total: number }).total, 4)
+  assert.equal((host.data().storage.snapshot as { total: number }).total, 14)
+
+  // A failure answers that tab's last snapshot.
+  setRunner(async () => { throw Object.assign(new Error('exit 1'), { code: 1, stderr: 'HTTP 502' }) })
+  const failed = await worker.request('prs.list', { filters: FILTERS, kind: 'review' })
+  assert.equal(failed.error!.code, 'gh_failed')
+  assert.equal(failed.snapshot!.total, 4)
+  await worker.deactivate()
 })
 
 test('fetchSnapshot explains a missing or signed-out gh and bad dates', async () => {
@@ -87,19 +110,56 @@ test('Address review comments launches the chosen agent on the stack top branch'
     { workspaceId: 'w-top', agent: 'codex', prompt: stackPrompt(stack, 'address') },
     { workspaceId: 'w-top', agent: 'claude', prompt: stackPrompt(stack, 'review') }
   ])
+  await worker.request('prs.launch', { stackId: stack.id, action: 'address', agent: 'claude', instructions: 'skip the nits' })
+  assert.match((host.callsOf('agent.launch').at(-1) as { prompt: string }).prompt, /Do not push.*\n\nInstructions from me: skip the nits$/s)
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
 })
 
-test('Start Review hands the stack to a bot through the orca CLI', async () => {
-  const fake = fakeRunner(() => '{"ok":true}')
+/** The orca CLI as a bot sees it: Chad PR Review's chats, and agent send accepting. */
+const botCli = () =>
+  fakeRunner((_f, args) =>
+    args[0] === 'bot'
+      ? JSON.stringify({ ok: true, result: { chats: [{ id: 'old', home: true, closed: true }, { id: 'run-1', home: false }, { id: 'home-1', home: true, closed: false }] } })
+      : JSON.stringify({ ok: true, result: { requestId: 'r1', status: 'accepted' } })
+  )
+
+test('Start Review posts the stack and the instructions in the bot\'s Home Chat, with no sender terminal', async () => {
+  const fake = botCli()
   setRunner(fake.run)
   const worker = await mountWorker(main, { host: mockHost({ storage: { snapshot: snapshot as never } }) })
-  assert.deepEqual(await worker.request('prs.launch', { stackId: stack.id, action: 'review', target: 'bot:Chad PR Review' }), { message: 'Sent to Chad PR Review.' })
-  const { subject, body } = botHandoff(stack)
-  assert.deepEqual(fake.calls[0][1], ['orchestration', 'send', '--to', 'bot:Chad PR Review', '--type', 'handoff', '--subject', subject, '--body', body, '--json'])
+  assert.deepEqual(
+    await worker.request('prs.launch', { stackId: stack.id, action: 'review', target: 'bot:Chad PR Review', instructions: ' focus on the migration ' }),
+    { message: "Sent to Chad PR Review's Home Chat." }
+  )
+  const { subject, body } = botHandoff(stack, 'focus on the migration')
+  assert.deepEqual(fake.calls.map((c) => c[1]), [
+    ['bot', 'chats', '--bot', 'Chad PR Review', '--json'],
+    ['agent', 'send', 'orca_session_id:home-1', '--text', `${subject}\n\n${body}`, '--json']
+  ])
+  assert.ok(!fake.calls.flatMap((c) => c[1]).includes('orchestration'))
   assert.match(body, /https:\/\/github\.com\/TIKR-com\/tikr-admin-ui\/pull\/171/)
+  assert.match(body, /\n\nInstructions from me: focus on the migration$/)
   assert.match(subject, /Insights UI \(TIKR-com\/tikr-admin-ui #171–#212\)/)
+  assert.ok(!botHandoff(stack, '   ').body.includes('Instructions'))
+  await worker.deactivate()
+})
+
+test('Start Review explains a bot it cannot reach', async () => {
+  setRunner(async (_f, args) => (args[0] === 'bot' ? JSON.stringify({ ok: false, error: { code: 'not_found', message: 'No bot named Nobody' } }) : '{"ok":true}'))
+  const worker = await mountWorker(main, { host: mockHost({ storage: { snapshot: snapshot as never } }) })
+  await assert.rejects(worker.request('prs.launch', { stackId: stack.id, action: 'review', target: 'bot:Nobody' }), /Could not send to Nobody: not_found: No bot named Nobody/)
+  await worker.deactivate()
+})
+
+test('Start Review finds a stack from the Review requests tab', async () => {
+  const review = buildSnapshot(LOGIN, REVIEW_RAW_PRS, REVIEW_FILTERS, REVIEW_SEARCH, FETCHED_AT)
+  const theirs = review.initiatives[0].stacks[0]
+  const fake = botCli()
+  setRunner(fake.run)
+  const worker = await mountWorker(main, { host: mockHost({ storage: { snapshot: snapshot as never, reviewSnapshot: review as never } }) })
+  assert.deepEqual(await worker.request('prs.launch', { stackId: theirs.id, action: 'review', target: 'bot:Chad PR Review' }), { message: "Sent to Chad PR Review's Home Chat." })
+  assert.match(fake.calls[1][1].join(' '), /cdk-backend\/pull\/2164/)
   await worker.deactivate()
 })
 

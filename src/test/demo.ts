@@ -27,7 +27,7 @@ function pr(repo: string, number: number, title: string, base: string, head: str
     deletions: (number * 11) % 120,
     baseRefName: base,
     headRefName: head,
-    author: { login: ME },
+    author: { login: extra.author?.login ?? ME },
     repository: { name: repo, nameWithOwner: `acme/${repo}` },
     reviewRequests: { nodes: waiting.map((login) => ({ requestedReviewer: { login } })) },
     latestReviews: { nodes: reviews },
@@ -63,6 +63,25 @@ export function demoSnapshot(now = Date.now()) {
     pr('docs', 12, 'Fix typos in the contributing guide', 'main', 'docs/typos', 50, now, { waiting: ['alice'] })
   ]
   return buildSnapshot(ME, raw, DEMO_FILTERS, 'author:@me is:pr archived:false org:acme', now)
+}
+
+/** Review requests: open PRs by teammates that ask for octo-dev's review, or their team's. */
+export function demoReviewSnapshot(now = Date.now()) {
+  const by = (login: string) => ({ author: { login } })
+  const raw: RawPr[] = [
+    // APP-155: a stack of three by alice.
+    pr('api', 101, 'APP-155: Add the refunds table', 'main', 'feat/refunds-01-table', 40, now, { ...by('alice'), waiting: [ME] }),
+    pr('api', 102, 'APP-155: Refunds endpoint', 'feat/refunds-01-table', 'feat/refunds-02-endpoint', 36, now, { ...by('alice'), waiting: [ME, 'carol'], answered: 1, open: 1 }),
+    pr('api', 104, 'APP-155: Email the customer when a refund lands', 'feat/refunds-02-endpoint', 'feat/refunds-03-email', 12, now, { ...by('alice'), waiting: [ME] }),
+    // APP-149: one PR by bob, asked of the whole web team.
+    pr('storefront', 430, 'APP-149: Show delivery estimates on the product page', 'main', 'feat/delivery-estimates', 6, now, {
+      ...by('bob'),
+      reviewRequests: { nodes: [{ requestedReviewer: { slug: 'web' } }] }
+    }),
+    // No ticket.
+    pr('docs', 14, 'Document the release checklist', 'main', 'docs/release-checklist', 70, now, { ...by('carol'), waiting: [ME], approvedBy: [] })
+  ]
+  return buildSnapshot(ME, raw, { ...DEMO_FILTERS, state: 'open' }, 'review-requested:@me is:pr archived:false is:open org:acme', now)
 }
 
 export const DEMO_ACCOUNTS = { login: ME, orgs: ['acme'] }

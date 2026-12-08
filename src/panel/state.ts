@@ -11,16 +11,20 @@ import {
   type Bot,
   type Filters,
   type ListError,
+  type PrKind,
   type ReviewTarget,
-  type Snapshot
+  type Snapshot,
+  scopedFilters
 } from '../protocol'
 
-// Written by the worker.
-export const snapshot = atom<Snapshot | null>('snapshot', null)
+// Written by the worker: the last snapshot of each tab.
+export const snapshots = atom<Record<PrKind, Snapshot | null>>('snapshots', { mine: null, review: null })
 export const accounts = atom<Accounts | null>('accounts', null)
 export const bots = atom<Bot[]>('bots', [])
 
 // The person's choices.
+/** The selected tab. */
+export const tab = atom<PrKind>('tab', 'mine')
 export const filters = atom<Filters>('filters', DEFAULT_FILTERS)
 export const addressAgent = atom<AgentKind>('addressAgent', 'claude')
 export const reviewTarget = atom<ReviewTarget>('reviewTarget', 'agent')
@@ -31,6 +35,8 @@ export const agentModels = atom<AgentModels>('agentModels', DEFAULT_MODELS)
 export const collapsed = atom<Record<string, boolean>>('collapsed', {}, { persist: 'plugin' })
 /** Initiatives the person opened (true) or closed (false); the rest follow OPEN_BUDGET. */
 export const initiativeOpen = atom<Record<string, boolean>>('initiativeOpen', {}, { persist: 'plugin' })
+/** The same for the Review requests tab, where a ticket can group other people's PRs. */
+export const reviewInitiativeOpen = atom<Record<string, boolean>>('reviewInitiativeOpen', {}, { persist: 'plugin' })
 
 // This run only.
 export const draftFrom = atom('draftFrom', '')
@@ -38,8 +44,11 @@ export const draftTo = atom('draftTo', '')
 /** The stack card where a custom model id is being typed, for which agent, and the draft. */
 export const customFor = atom<{ agent: AgentKind; stackId: string } | null>('customFor', null)
 export const customDraft = atom('customDraft', '')
-export const loading = atom(false)
-export const error = atom<ListError | null>(null)
+/** Per tab: a fetch is running, and the last fetch's failure. */
+export const loading = atom<Record<PrKind, boolean>>({ mine: false, review: false })
+export const error = atom<Record<PrKind, ListError | null>>({ mine: null, review: null })
+/** Instructions typed for the agent or bot, per stack id (this run only). */
+export const instructions = atom<Record<string, string>>({})
 /** Last launch result or failure, per stack id. */
 export const launches = atom<Record<string, { tone: Tone; text: string }>>({})
 
@@ -63,8 +72,10 @@ export const sameFilters = (a: Filters | undefined, b: Filters): boolean =>
   a!.state === b.state &&
   (b.range !== 'custom' || (a!.from === b.from && a!.to === b.to))
 
-/** The snapshot to draw: only one fetched with the current filters (and in the current shape). */
-export function currentSnapshot(): Snapshot | null {
-  const value = read(snapshot)
-  return value && value.filters && sameFilters(value.filters, read(filters)) ? value : null
+/** The tab's snapshot to draw: only one fetched with the current filters (and in the current shape). */
+export function currentSnapshot(kind: PrKind): Snapshot | null {
+  const value = read(snapshots)[kind]
+  return value && value.filters && Array.isArray(value.initiatives) && sameFilters(value.filters, scopedFilters(kind, read(filters)))
+    ? value
+    : null
 }

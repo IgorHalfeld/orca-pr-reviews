@@ -51,4 +51,10 @@ export function statusSummary(prs: Pr[]): string {
     .join(' · ')
 }
 
+/** "@alice", or "unknown author" for a deleted account. */
+export const authorOf = (pr: Pr): string => (pr.author ? `@${pr.author}` : 'unknown author')
+
+/** "@alice" or "@alice, @bob" for a stack. */
+export const authorsOf = (prs: Pr[]): string => [...new Set(prs.map(authorOf))].join(', ')
+
 export const hasComments = (prs: Pr[]) => prs.some((p) => p.threads.total > 0 || p.status.kind === 'changes')

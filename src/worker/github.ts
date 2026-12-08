@@ -1,8 +1,9 @@
-// The GitHub side, through the gh CLI: your PRs for a set of filters, your login and orgs.
+// The GitHub side, through the gh CLI: your PRs or your review requests for a set of filters,
+// your login and orgs.
 import { buildSnapshot } from '../domain/initiatives'
 import type { RawPr } from '../domain/pr'
 import { searchQuery } from '../domain/search'
-import type { Accounts, Filters, ListError, Snapshot } from '../protocol'
+import { scopedFilters, type Accounts, type Filters, type ListError, type PrKind, type Snapshot } from '../protocol'
 import { runFirst, type ExecError } from './exec'
 
 const GH = ['gh', '/opt/homebrew/bin/gh', '/usr/local/bin/gh', '/usr/bin/gh']
@@ -66,10 +67,11 @@ interface SearchPage {
 }
 
 /** Runs `gh api graphql` page by page for the filters and groups the result. */
-export async function fetchSnapshot(filters: Filters, now = Date.now()): Promise<Snapshot> {
+export async function fetchSnapshot(requested: Filters, now = Date.now(), kind: PrKind = 'mine'): Promise<Snapshot> {
+  const filters = scopedFilters(kind, requested)
   let search: string
   try {
-    search = searchQuery(filters, now)
+    search = searchQuery(filters, now, kind)
   } catch (error) {
     throw new GhError('bad_filters', (error as Error).message)
   }

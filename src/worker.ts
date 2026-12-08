@@ -3,7 +3,7 @@
 // it and drops in-memory state, so what must last lives in orca.storage.
 import type { OrcaWorkerApi } from 'orca/worker'
 import { applyQueuedModel, ModelQueue } from './domain/models'
-import { STORAGE_KEYS, type Accounts, type Bot, type PrStack, type Snapshot } from './protocol'
+import { PR_KINDS, SNAPSHOT_KEY, STORAGE_KEYS, type Accounts, type Bot, type PrStack, type Snapshot } from './protocol'
 import { fetchAccounts, fetchSnapshot, toListError } from './worker/github'
 import { createLauncher } from './worker/launcher'
 import { fetchBots } from './worker/orca-cli'
@@ -14,7 +14,16 @@ async function stored<T>(orca: OrcaWorkerApi, key: string): Promise<T | null> {
 }
 
 const findStack = (snapshot: Snapshot | null, stackId: string): PrStack | undefined =>
-  snapshot?.initiatives.flatMap((i) => i.stacks).find((s) => s.id === stackId)
+  snapshot?.initiatives?.flatMap((i) => i.stacks).find((s) => s.id === stackId)
+
+/** A stack from either tab: ids are "<owner/repo>#<bottom PR>", so the two lists never share one. */
+async function storedStack(orca: OrcaWorkerApi, stackId: string): Promise<PrStack | undefined> {
+  for (const kind of PR_KINDS) {
+    const stack = findStack(await stored<Snapshot>(orca, SNAPSHOT_KEY[kind]), stackId)
+    if (stack) return stack
+  }
+  return undefined
+}
 
 export default function activate(orca: OrcaWorkerApi): void {
   const models = new ModelQueue()
@@ -23,15 +32,16 @@ export default function activate(orca: OrcaWorkerApi): void {
   // Adds `--model` to launches this worker asked for; every other launch passes unchanged.
   orca.hooks.on('agent.launch.before', (event, next) => next({ ...event, command: applyQueuedModel(models, event) }))
 
-  orca.panels.handle('prs.list', async ({ filters }) => {
+  orca.panels.handle('prs.list', async ({ filters, kind: asked }) => {
+    const kind = asked === 'review' ? 'review' : 'mine'
     try {
-      const snapshot = await fetchSnapshot(filters)
-      await orca.storage.set(STORAGE_KEYS.snapshot, snapshot as never)
+      const snapshot = await fetchSnapshot(filters, Date.now(), kind)
+      await orca.storage.set(SNAPSHOT_KEY[kind], snapshot as never)
       return { snapshot, error: null }
     } catch (error) {
       const e = toListError(error)
-      orca.log(`prs.list failed: ${e.code}: ${e.message}`)
-      return { snapshot: await stored<Snapshot>(orca, STORAGE_KEYS.snapshot), error: e }
+      orca.log(`prs.list (${kind}) failed: ${e.code}: ${e.message}`)
+      return { snapshot: await stored<Snapshot>(orca, SNAPSHOT_KEY[kind]), error: e }
     }
   })
 
@@ -58,7 +68,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   orca.panels.handle('prs.launch', async ({ stackId, ...request }) => {
-    const stack = findStack(await stored<Snapshot>(orca, STORAGE_KEYS.snapshot), stackId)
+    const stack = await storedStack(orca, stackId)
     if (!stack) throw Object.assign(new Error('That stack is gone. Refresh and try again.'), { code: 'not_found' })
     return launch(stack, request)
   })

@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { FETCHED_AT, FILTERS, LOGIN, RAW_PRS, SEARCH } from '../test/fixtures'
+import { FETCHED_AT, FILTERS, LOGIN, RAW_PRS, REVIEW_FILTERS, REVIEW_RAW_PRS, REVIEW_SEARCH, SEARCH } from '../test/fixtures'
 import { buildSnapshot } from './initiatives'
 import { cleanTitle, linearKeys } from './pr'
 import { searchQuery } from './search'
@@ -66,4 +66,28 @@ test('finds Linear keys and cleans titles', () => {
   assert.deepEqual(linearKeys('[Insights] DEV-2182: x and fe-12'), ['DEV-2182', 'FE-12'])
   assert.equal(cleanTitle('[Insights] DEV-2182: Name the Rule'), 'Name the Rule')
   assert.equal(cleanTitle('DEV-2699 - Movers'), 'Movers')
+})
+
+test('review requests search for open PRs that ask for your review, whatever the State filter', () => {
+  assert.equal(searchQuery(FILTERS, FETCHED_AT, 'review'), REVIEW_SEARCH)
+  assert.equal(
+    searchQuery({ account: 'org:TIKR-com', range: '7d', from: '', to: '', state: 'all' }, FETCHED_AT, 'review'),
+    'review-requested:@me is:pr archived:false is:open org:TIKR-com created:>=2026-11-30 sort:created-desc'
+  )
+  assert.ok(!searchQuery(FILTERS, FETCHED_AT, 'review').includes('author:@me'))
+})
+
+test('review requests keep their authors and group into stacks and tickets like your PRs', () => {
+  const review = buildSnapshot(LOGIN, REVIEW_RAW_PRS, REVIEW_FILTERS, REVIEW_SEARCH, FETCHED_AT)
+  assert.equal(review.total, 4)
+  assert.deepEqual(
+    review.initiatives.map((i) => [i.name, i.stacks.map((s) => s.prs.map((p) => `${p.number}@${p.author}`))]),
+    [
+      ['DEV-2710', [['2164@willedouglas', '2165@willedouglas']]],
+      ['FE-1400', [['2189@bobby']]],
+      ['No ticket', [['2115@bobby']]]
+    ]
+  )
+  assert.equal(review.initiatives[1].stacks[0].prs[0].status.label, 'Waiting on frontend')
+  assert.equal(byNumber.get(171)!.author, LOGIN)
 })

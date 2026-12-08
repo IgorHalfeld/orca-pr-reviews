@@ -1,0 +1,12 @@
+{
+  "name": "pr-reviews-screenshot",
+  "private": true,
+  "description": "Draws docs/screenshot.png and docs/screenshot-review.png from the made-up demo data (src/test/demo.ts). Installed outside the plugin folder by setup.sh.",
+  "scripts": {
+    "shot": "node shoot.cjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "playwright": "1.65.2"
+  }
+}

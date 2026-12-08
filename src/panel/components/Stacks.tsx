@@ -1,13 +1,15 @@
 // A stack as a collapsible chain (top of the stack first, trunk last), or a single PR as one row.
+// On the Review requests tab they name the author.
 import { Box, Heading, IconButton, read, RelativeTime, Row, Stack, Text, update } from 'orca'
 import { prRange } from '../../domain/stacks'
-import type { PrStack } from '../../protocol'
-import { reviewLine, STATUS, statusSummary, toneProps } from '../format'
+import type { PrKind, PrStack } from '../../protocol'
+import { authorOf, authorsOf, reviewLine, STATUS, statusSummary, toneProps } from '../format'
 import { collapsed } from '../state'
 import { ChainRow, LaunchNotice, OnTopOf, PrMeta, PrTitle, TrunkRow } from './PrParts'
 import { CustomModelField, StackActions } from './StackActions'
 
-export function StackCard({ stack }: { stack: PrStack }) {
+export function StackCard({ kind, stack }: { kind: PrKind; stack: PrStack }) {
+  const byLine = kind === 'review' ? `by ${authorsOf(stack.prs)} · ` : ''
   const isCollapsed = Boolean(read(collapsed)[stack.id])
   const count = stack.prs.length
   const topFirst = [...stack.prs].reverse()
@@ -29,21 +31,21 @@ export function StackCard({ stack }: { stack: PrStack }) {
             </Row>
             <Row gap="none" align="center" wrap>
               <Text muted size="sm">
-                {stack.repo} · {prRange(stack)} · opened <RelativeTime at={stack.latestAt} /> · {reviewLine(stack.prs)}
+                {byLine}{stack.repo} · {prRange(stack)} · opened <RelativeTime at={stack.latestAt} /> · {reviewLine(stack.prs)}
               </Text>
               <OnTopOf stack={stack} />
             </Row>
             {isCollapsed ? <Text size="xs" muted>{statusSummary(stack.prs)}</Text> : null}
           </Stack>
         </Row>
-        <StackActions stack={stack} />
+        <StackActions kind={kind} stack={stack} />
       </Row>
       <CustomModelField stackId={stack.id} />
       <LaunchNotice stack={stack} />
       {isCollapsed ? null : (
         <Stack gap="none">
           {topFirst.map((pr, i) => (
-            <ChainRow key={String(pr.number)} pr={pr} position={count - i} count={count} first={i === 0} />
+            <ChainRow key={String(pr.number)} pr={pr} position={count - i} count={count} first={i === 0} showAuthor={kind === 'review'} />
           ))}
           <TrunkRow stack={stack} />
         </Stack>
@@ -53,7 +55,7 @@ export function StackCard({ stack }: { stack: PrStack }) {
 }
 
 /** A PR that is not part of a stack: one row, with the same actions as a stack card. */
-export function SinglePr({ stack }: { stack: PrStack }) {
+export function SinglePr({ kind, stack }: { kind: PrKind; stack: PrStack }) {
   const pr = stack.prs[0]
   const s = STATUS[pr.status.kind]
   return (
@@ -65,13 +67,13 @@ export function SinglePr({ stack }: { stack: PrStack }) {
         <Box grow gap="xs" minWidth={220}>
           <PrTitle pr={pr} />
           <Row gap="none" align="center" wrap>
-            <Text muted size="xs">{`${pr.repo} · ${pr.base} ← ${pr.head}`}</Text>
+            <Text muted size="xs">{`${kind === 'review' ? `by ${authorOf(pr)} · ` : ''}${pr.repo} · ${pr.base} ← ${pr.head}`}</Text>
             <OnTopOf stack={stack} />
           </Row>
         </Box>
         <PrMeta pr={pr} />
       </Box>
-      <StackActions stack={stack} />
+      <StackActions kind={kind} stack={stack} />
       <CustomModelField stackId={stack.id} />
       <LaunchNotice stack={stack} />
     </Box>

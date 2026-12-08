@@ -3,7 +3,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { safeModel, type ModelQueue } from '../domain/models'
 import { botHandoff, stackPrompt } from '../domain/prompts'
 import type { AgentKind, AgentModels, PrStack, ReviewTarget, StackAction } from '../protocol'
-import { sendHandoff } from './orca-cli'
+import { sendToBot } from './orca-cli'
 import { pickWorkspace } from './workspaces'
 
 const AGENTS: AgentKind[] = ['claude', 'codex']
@@ -14,24 +14,25 @@ export interface LaunchRequest {
   agent?: AgentKind
   target?: ReviewTarget
   models?: AgentModels
+  instructions?: string
 }
 
 export function createLauncher(orca: OrcaWorkerApi, models: ModelQueue) {
-  async function startAgent(stack: PrStack, action: StackAction, agent: AgentKind, model: string) {
+  async function startAgent(stack: PrStack, action: StackAction, agent: AgentKind, model: string, instructions?: string) {
     const workspace = await pickWorkspace(orca, stack)
     const release = model ? models.add(workspace.id, agent, model) : () => {}
     try {
-      await orca.host.call('agent.launch', { workspaceId: workspace.id, agent, prompt: stackPrompt(stack, action) })
+      await orca.host.call('agent.launch', { workspaceId: workspace.id, agent, prompt: stackPrompt(stack, action, instructions) })
     } finally {
       release() // a launch the hook never saw must not leave its model for the next one
     }
     return { message: `${AGENT_NAME[agent]}${model ? ` (${model})` : ''} started in ${workspace.name}.` }
   }
 
-  async function sendToBot(stack: PrStack, bot: string) {
-    const { subject, body } = botHandoff(stack)
-    await sendHandoff(bot, subject, body)
-    return { message: `Sent to ${bot}.` }
+  async function handToBot(stack: PrStack, bot: string, instructions?: string) {
+    const { subject, body } = botHandoff(stack, instructions)
+    await sendToBot(bot, subject, body)
+    return { message: `Sent to ${bot}'s Home Chat.` }
   }
 
   /** Start Review goes to the chosen target (Claude by default); Address uses the chosen agent. */
@@ -39,10 +40,10 @@ export function createLauncher(orca: OrcaWorkerApi, models: ModelQueue) {
     const modelFor = (agent: AgentKind) => safeModel(request.models?.[agent])
     if (request.action === 'review') {
       const target = request.target ?? 'agent'
-      if (target.startsWith('bot:')) return sendToBot(stack, target.slice(4))
-      return startAgent(stack, 'review', 'claude', modelFor('claude'))
+      if (target.startsWith('bot:')) return handToBot(stack, target.slice(4), request.instructions)
+      return startAgent(stack, 'review', 'claude', modelFor('claude'), request.instructions)
     }
     const agent = request.agent && AGENTS.includes(request.agent) ? request.agent : 'claude'
-    return startAgent(stack, 'address', agent, modelFor(agent))
+    return startAgent(stack, 'address', agent, modelFor(agent), request.instructions)
   }
 }

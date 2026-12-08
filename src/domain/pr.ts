@@ -105,6 +105,7 @@ export function toPr(raw: RawPr): Pr {
     state: prState(raw),
     status: prStatus(raw),
     threads: threadCounts(raw, author),
-    keys: linearKeys(raw.title)
+    keys: linearKeys(raw.title),
+    author
   }
 }
