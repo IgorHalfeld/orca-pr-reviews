@@ -1,10 +1,12 @@
 // Runs src/worker.ts's activate(orca) with the orca object Orca passes, over a mock host. The
 // gh and orca CLIs are replaced with setRunner, so nothing leaves the test.
 import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
-import { FETCHED_AT, FILTERS, LOGIN, RAW_PRS, SEARCH } from './fixtures'
-import { buildSnapshot } from './model'
+import { buildSnapshot } from './domain/initiatives'
+import { botHandoff, stackPrompt } from './domain/prompts'
+import { FETCHED_AT, FILTERS, LOGIN, RAW_PRS, SEARCH } from './test/fixtures'
 import * as main from './worker'
-import { botHandoff, fetchSnapshot, GhError, setRunner, stackPrompt, type Run } from './worker'
+import { setRunner, type Run } from './worker/exec'
+import { fetchSnapshot, GhError } from './worker/github'
 
 const snapshot = buildSnapshot(LOGIN, RAW_PRS, FILTERS, SEARCH, FETCHED_AT)
 const dev2182 = snapshot.initiatives.find((i) => i.id === 'DEV-2182')!
@@ -79,7 +81,9 @@ test('Address review comments launches the chosen agent on the stack top branch'
   const worker = await mountWorker(main, { host })
   assert.deepEqual(await worker.request('prs.launch', { stackId: stack.id, action: 'address', agent: 'codex' }), { message: 'Codex started in escape.' })
   assert.deepEqual(await worker.request('prs.launch', { stackId: stack.id, action: 'review', target: 'agent' }), { message: 'Claude started in escape.' })
-  assert.deepEqual(host.callsOf('agent.launch'), [
+  assert.deepEqual(await worker.request('prs.launch', { stackId: stack.id, action: 'address', agent: 'claude', models: { claude: 'claude-opus-5-5', codex: '' } }), { message: 'Claude (claude-opus-5-5) started in escape.' })
+  assert.deepEqual(await worker.request('prs.launch', { stackId: stack.id, action: 'address', agent: 'claude', models: { claude: 'x; rm -rf ~', codex: '' } }), { message: 'Claude started in escape.' })
+  assert.deepEqual(host.callsOf('agent.launch').slice(0, 2), [
     { workspaceId: 'w-top', agent: 'codex', prompt: stackPrompt(stack, 'address') },
     { workspaceId: 'w-top', agent: 'claude', prompt: stackPrompt(stack, 'review') }
   ])
@@ -102,5 +106,14 @@ test('Start Review hands the stack to a bot through the orca CLI', async () => {
 test('prs.launch refuses a stack it does not know', async () => {
   const worker = await mountWorker(main, { host: mockHost({ storage: { snapshot: snapshot as never } }) })
   await assert.rejects(worker.request('prs.launch', { stackId: 'nope#1', action: 'review' }))
+  await worker.deactivate()
+})
+
+
+test('the hook adds --model only to the launch the worker queued', async () => {
+  const worker = await mountWorker(main, { host: mockHost() })
+  const event = { agent: 'claude', workspaceId: 'w-top', workspaceKind: 'worktree' as const, command: 'claude', env: {} }
+  const decision = await worker.hooks.fire('agent.launch.before', event)
+  assert.equal(decision.kind === 'continue' && decision.event.command, 'claude')
   await worker.deactivate()
 })

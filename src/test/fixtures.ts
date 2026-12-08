@@ -1,7 +1,6 @@
-// Sample GitHub search nodes for tests and `orca plugin check`, shaped like the mockup's
-// Insights initiative plus an unrelated PR. Never loaded by Orca itself.
-import type { RawPr } from './model'
-import type { Filters } from './protocol'
+// Sample GitHub search nodes for tests and `orca plugin check`. Never loaded by Orca itself.
+import type { RawPr } from '../domain/pr'
+import type { Filters } from '../protocol'
 
 const ME = 'IgorHalfeld'
 const day = (d: number) => new Date(Date.UTC(2026, 10, d, 15)).toISOString() // November 2026

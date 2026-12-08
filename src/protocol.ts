@@ -113,8 +113,24 @@ export interface ListError {
   message: string
 }
 
+/** Keys in the plugin's storage, shared by the worker and the panel. */
+export const STORAGE_KEYS = {
+  snapshot: 'snapshot',
+  accounts: 'accounts',
+  bots: 'bots',
+  filters: 'filters',
+  addressAgent: 'addressAgent',
+  reviewTarget: 'reviewTarget',
+  agentModels: 'agentModels'
+} as const
+
 export type StackAction = 'review' | 'address'
 export type AgentKind = 'claude' | 'codex'
+/** The model each agent kind starts with; '' keeps the agent's own default. */
+export type AgentModels = Record<AgentKind, string>
+export const DEFAULT_MODELS: AgentModels = { claude: '', codex: '' }
+/** What `--model` accepts from the panel: a model id or alias, nothing a shell would read. */
+export const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,79}$/
 /** Where Start Review goes: an agent in the stack's workspace, or an Orca bot ("bot:<name>"). */
 export type ReviewTarget = 'agent' | `bot:${string}`
 
@@ -140,7 +156,7 @@ declare module 'orca' {
      * Claude there (target "agent") or hands the stack to an Orca bot (target "bot:<name>").
      */
     'prs.launch': {
-      input: { stackId: string; action: StackAction; agent?: AgentKind; target?: ReviewTarget }
+      input: { stackId: string; action: StackAction; agent?: AgentKind; target?: ReviewTarget; models?: AgentModels }
       output: { message: string }
     }
   }

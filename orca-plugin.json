@@ -1,9 +1,14 @@
 {
   "manifestVersion": 2,
-  "id": "orca-pr-reviews",
+  "id": "pr-reviews",
   "name": "PR Reviews",
   "version": "0.1.0",
-  "description": "Your open GitHub PRs grouped into stacks and initiatives, with review state, and buttons that start an agent on a stack.",
+  "description": "A sidebar panel of your GitHub PRs grouped by Linear ticket and drawn as stacks, with buttons that start Claude or Codex on a stack or hand it to an Orca bot.",
+  "author": {
+    "name": "Igor Halfeld",
+    "url": "https://github.com/IgorHalfeld"
+  },
+  "repository": "https://github.com/IgorHalfeld/orca-pr-reviews",
   "engines": {
     "orca": ">=1.4.259"
   },
@@ -18,6 +23,11 @@
         "icon": "branch",
         "entry": "src/panel.tsx",
         "ui": "components"
+      }
+    ],
+    "hooks": [
+      {
+        "event": "agent.launch.before"
       }
     ]
   },

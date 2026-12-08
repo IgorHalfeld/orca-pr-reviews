@@ -1,8 +1,9 @@
 // `orca plugin test .` runs this in Node with the same runtime and checks Orca uses.
 import { assert, mockHost, mount, test } from 'orca/testing'
-import { FILTERS, LOGIN, RAW_PRS, SEARCH } from './fixtures'
-import { buildSnapshot } from './model'
+import { buildSnapshot } from './domain/initiatives'
 import * as panel from './panel'
+import { modelOptions, openInitiatives } from './panel/options'
+import { FILTERS, LOGIN, RAW_PRS, SEARCH } from './test/fixtures'
 
 const snapshot = buildSnapshot(LOGIN, RAW_PRS, FILTERS, SEARCH, Date.now())
 const accounts = { login: LOGIN, orgs: ['TIKR-com'] }
@@ -83,7 +84,7 @@ test('Start Review and Address use the remembered target and agent', async () =>
   await view.select({ label: 'Agent' }, 'codex')
   const reviews = view.findAll({ text: 'Start Review', role: 'button' })
   await view.press(reviews[1]) // DEV-2182's Insights UI stack (DEV-2699's is first)
-  assert.deepEqual(launched.at(-1), { stackId, action: 'review', agent: 'codex', target: 'bot:Chad PR Review' })
+  assert.deepEqual(launched.at(-1), { stackId, action: 'review', agent: 'codex', target: 'bot:Chad PR Review', models: { claude: '', codex: '' } })
   assert.ok(view.find({ text: 'Sent to Chad PR Review.' }))
   assert.equal(h.data().storage.reviewTarget, 'bot:Chad PR Review')
   assert.equal(h.data().storage.addressAgent, 'codex')
@@ -93,8 +94,8 @@ test('Start Review and Address use the remembered target and agent', async () =>
 test('opens the newest initiatives within the PR budget and remembers toggles', () => {
   const big = (id: string, prs: number) => ({ id, stacks: [{ prs: Array.from({ length: prs }) }] }) as never
   const list = [big('a', 30), big('b', 15), big('c', 5), big('d', 50)]
-  assert.deepEqual([...panel.openInitiatives(list, {})], ['a', 'c'])
-  assert.deepEqual([...panel.openInitiatives(list, { a: false, d: true })], ['b', 'c', 'd'])
+  assert.deepEqual([...openInitiatives(list, {})], ['a', 'c'])
+  assert.deepEqual([...openInitiatives(list, { a: false, d: true })], ['b', 'c', 'd'])
 })
 
 test('reopening the panel restores the saved filters, agent and review target', async () => {
@@ -117,5 +118,27 @@ test('reopening the panel restores the saved filters, agent and review target', 
   assert.equal(h.data().storage.addressAgent, 'codex')
   // The saved filters drive the fetch on reopen.
   assert.deepEqual(asked.at(-1)!.filters, { account: 'org:TIKR-com', range: 'custom', from: '2026-10-01', to: '', state: 'open' })
+  await view.unmount()
+})
+
+test('picks a model per agent, accepts a custom id, and sends it with the launch', async () => {
+  const launched: { models?: unknown }[] = []
+  const h = host({ requests: { 'prs.launch': (input: never) => (launched.push(input), { message: 'ok' }) } })
+  let view = await mount(panel, { host: h })
+  await view.select({ label: 'Review model' }, 'claude-opus-5-5')
+  assert.ok(modelOptions('claude', '').some((o) => o.label === 'Opus 5.5'))
+  await view.select({ label: 'Agent' }, 'codex')
+  await view.select({ label: 'Address model' }, 'custom')
+  await view.type({ label: 'Codex model id' }, 'gpt-5-codex')
+  await view.press({ text: 'Use model' })
+  assert.deepEqual(h.data().storage.agentModels, { claude: 'claude-opus-5-5', codex: 'gpt-5-codex' })
+  await view.press(view.findAll({ text: 'Start Review', role: 'button' })[1])
+  assert.deepEqual(launched.at(-1)!.models, { claude: 'claude-opus-5-5', codex: 'gpt-5-codex' })
+  await view.unmount()
+
+  view = await mount(panel, { host: h })
+  assert.equal(view.valueOf({ label: 'Review model' }), 'claude-opus-5-5')
+  assert.equal(view.findAll({ label: 'Address model' }).length > 0, true)
+  assert.equal(view.valueOf({ label: 'Address model' }), 'gpt-5-codex')
   await view.unmount()
 })

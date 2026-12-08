@@ -1,8 +1,8 @@
 // `orca plugin check` renders the panel once per scenario, each with the worker on a fresh host.
 // The worker's CLI calls are stubbed so check never runs the real gh or orca.
 import { defineCheck } from 'orca/testing'
-import { FETCHED_AT, FILTERS, LOGIN, RAW_PRS, SEARCH } from './fixtures'
-import { buildSnapshot } from './model'
+import { buildSnapshot } from './domain/initiatives'
+import { FETCHED_AT, FILTERS, LOGIN, RAW_PRS, SEARCH } from './test/fixtures'
 
 const snapshot = buildSnapshot(LOGIN, RAW_PRS, FILTERS, SEARCH, FETCHED_AT)
 const side = {

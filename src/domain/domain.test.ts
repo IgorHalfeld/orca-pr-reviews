@@ -1,6 +1,8 @@
 import { assert, test } from 'orca/testing'
-import { FETCHED_AT, FILTERS, LOGIN, RAW_PRS, SEARCH } from './fixtures'
-import { buildSnapshot, cleanTitle, linearKeys, searchQuery } from './model'
+import { FETCHED_AT, FILTERS, LOGIN, RAW_PRS, SEARCH } from '../test/fixtures'
+import { buildSnapshot } from './initiatives'
+import { cleanTitle, linearKeys } from './pr'
+import { searchQuery } from './search'
 
 const snap = buildSnapshot(LOGIN, RAW_PRS, FILTERS, SEARCH, FETCHED_AT)
 const stacks = snap.initiatives.flatMap((i) => i.stacks)
