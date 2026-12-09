@@ -42,7 +42,7 @@ test('draws the cached snapshot as initiatives, chains and single rows', async (
   assert.ok(view.find({ text: /Trunk develop/ }))
   assert.ok(view.find({ text: 'Merged' }))
 
-  await view.press({ text: /^#171 · / })
+  await view.press({ text: '#171' })
   assert.equal(h.callsOf('shell.openExternal').length, 1)
 
   await view.press({ label: 'Collapse Insights UI' })

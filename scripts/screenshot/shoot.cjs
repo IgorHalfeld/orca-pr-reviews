@@ -4,7 +4,8 @@
 // (12/14/16px text, a 4/8/12/16px gap scale, Orca's line tab bar).
 // `orca plugin shot` needs Orca's window minimized, so this stands in for Orca's renderer. It is an
 // approximation of Orca's look, not Orca itself; it fails if the first tab's label does not line
-// up with the heading below it, or the page scrolls sideways, in either tab, at 800px and 360px.
+// up with the heading below it, the page scrolls sideways, or a PR row is out of line (see
+// rowProblems), in either tab, at 800px, 360px, 560px and 1400px.
 // Its packages live outside the plugin folder (Orca refuses to install a folder with symlinks, and
 // node_modules/.bin has them): scripts/screenshot/setup.sh installs them in ~/.cache/pr-reviews-shot.
 //   scripts/screenshot/setup.sh                      # once
@@ -80,6 +81,7 @@ const CSS = `
 body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
 .panel{padding:12px 10px}
 .flex{display:flex;min-width:0}.col{flex-direction:column}.row{flex-direction:row}.wrap{flex-wrap:wrap}
+.txt{min-width:0;overflow-wrap:break-word}.txt.block{display:block}
 .t-xs{font-size:12px}.t-sm{font-size:14px}.t-md{font-size:16px}
 .muted{color:var(--mfg)}.tone-success{color:var(--success)}.tone-warning{color:var(--warning)}.tone-danger{color:var(--danger)}.tone-accent{color:var(--accent)}
 .w-medium{font-weight:500}.w-semibold{font-weight:600}
@@ -96,7 +98,7 @@ h1,h2,h3{margin:0;font-weight:600}h1{font-size:16px}h2{font-size:14px}h3{font-si
 .badge.b-neutral{padding:1px 4px}.badge.b-line{border:1px solid var(--border)}
 .badge .dot{width:6px;height:6px;border-radius:50%}
 .badge.b-accent{background:var(--accent);color:#2a2116}.badge.b-danger{background:var(--danger);color:#fff}
-a{color:var(--accent);text-decoration:none;font-weight:inherit}
+button.lnk{font:inherit;color:var(--accent);background:none;border:0;padding:0;margin:0;cursor:pointer}
 .field{display:flex;flex-direction:column;gap:6px;min-width:0}.field label{font-size:14px;font-weight:500}
 .control{display:flex;align-items:center;justify-content:space-between;gap:6px;height:32px;padding:0 10px;border:1px solid var(--border);border-radius:6px;background:var(--input);font-size:14px;white-space:nowrap;overflow:hidden}
 .control .chev{color:var(--mfg);font-size:11px}.control .ph{color:var(--mfg)}
@@ -126,14 +128,15 @@ function flex(p, dir, defaultAlign) {
   if (p.justify) st.push('justify-content:' + JUSTIFY[p.justify])
   return { cls: 'flex ' + dir + (p.wrap ? ' wrap' : ''), st }
 }
-function render(node) {
+// inline: inside a Text or Heading, where Orca draws a Text inline instead of as a block.
+function render(node, inline = false) {
   if (node === null || node === undefined || node === false || node === true) return ''
-  if (Array.isArray(node)) return node.map(render).join('')
+  if (Array.isArray(node)) return node.map((n) => render(n, inline)).join('')
   if (typeof node !== 'object') return esc(node)
   const { type, props } = node
-  if (typeof type === 'function') return render(type(props))
+  if (typeof type === 'function') return render(type(props), inline)
   const p = props || {}
-  const kids = () => render(p.children)
+  const kids = () => render(p.children, inline || type === 'Text' || type === 'Heading')
   switch (type) {
     case 'Fragment': return kids()
     case 'Tabs': {
@@ -159,7 +162,7 @@ function render(node) {
       if (p.background === 'muted') f.st.push('background:var(--muted)')
       return '<div class="' + f.cls + '" style="' + f.st.join(';') + '">' + kids() + '</div>'
     }
-    case 'Text': return '<span class="' + textClass(p) + '">' + kids() + '</span>'
+    case 'Text': return '<span class="txt ' + (inline ? '' : 'block ') + textClass(p) + '">' + kids() + '</span>'
     case 'Heading': { const h = 'h' + Math.min(3, p.level || 2); return '<' + h + '>' + kids() + '</' + h + '>' }
     case 'Button': return '<button class="btn"' + (p.disabled ? ' disabled' : '') + '>' + (p.icon ? '<span class="ic">' + (ICON[p.icon] || '') + '</span>' : '') + kids() + '</button>'
     case 'IconButton': return '<button class="icbtn" aria-label="' + esc(p.label) + '">' + (ICON[p.icon] || '') + '</button>'
@@ -169,7 +172,8 @@ function render(node) {
       if (tone === 'accent' || tone === 'danger') return '<span class="badge b-' + tone + '">' + kids() + '</span>'
       return '<span class="badge b-line"><span class="dot" style="background:var(--' + tone + ')"></span>' + kids() + '</span>'
     }
-    case 'Link': return '<a href="#">' + kids() + '</a>'
+    // Orca draws a pressable Link as a button, which centres its text as buttons do.
+    case 'Link': return '<button type="button" role="link" class="lnk">' + kids() + '</button>'
     case 'Select': {
       const opt = (p.options || []).find((o) => o.value === p.value)
       return '<div class="field">' + (p.labelHidden ? '' : '<label>' + esc(p.label) + '</label>') +
@@ -193,12 +197,82 @@ function measure() {
     range.selectNodeContents(el)
     return range.getBoundingClientRect().left
   }
+  // Every PR row: its title (a Text holding the "#N" link) and the lines beside it.
+  const lines = (el) => {
+    const range = document.createRange()
+    range.selectNodeContents(el)
+    // One entry per line box, [top, left]: the link's box and the text after it share a line.
+    const out = []
+    for (const r of [...range.getClientRects()].filter((r) => r.width).sort((a, b) => a.top - b.top)) {
+      const last = out[out.length - 1]
+      if (last && r.top - last[0] < 6) last[1] = Math.min(last[1], r.left)
+      else out.push([r.top, r.left])
+    }
+    return out
+  }
+  const mid = (el) => { const r = el.getBoundingClientRect(); return (r.top + r.bottom) / 2 }
+  const rows = []
+  for (const link of document.querySelectorAll('button.lnk')) {
+    const number = /^#\d+/.exec(link.textContent)
+    const title = link.parentElement
+    if (!number || title.firstChild !== link || !title.classList.contains('block')) continue
+    const body = title.parentElement
+    const prev = body.previousElementSibling
+    const position = prev && prev.tagName === 'DIV' ? prev : null
+    const dot = (position ? body.parentElement.previousElementSibling : prev)?.querySelector('span') ?? prev
+    const titleLines = lines(title)
+    const card = body.closest('[style*="border:1px"]')
+    rows.push({
+      name: number[0],
+      card: [...document.querySelectorAll('[style*="border:1px"]')].indexOf(card),
+      chain: Boolean(position),
+      titleLeft: titleLines.map((l) => l[1]),
+      titleWraps: titleLines.length > 1,
+      siblingsLeft: [...body.children].slice(1).map((c) => c.getBoundingClientRect().left),
+      bodyLeft: body.getBoundingClientRect().left,
+      bodyRight: body.getBoundingClientRect().right,
+      cardRight: card ? card.getBoundingClientRect().right : Infinity,
+      firstLineMid: (() => { const r = document.createRange(); r.selectNodeContents(title); const f = r.getClientRects()[0]; return (f.top + f.bottom) / 2 })(),
+      dotMid: dot ? mid(dot) : null,
+      dotRight: dot ? dot.getBoundingClientRect().right : null,
+      dotWidth: dot ? dot.getBoundingClientRect().width : null,
+      dotX: dot ? (dot.getBoundingClientRect().left + dot.getBoundingClientRect().right) / 2 : null,
+      positionMid: position ? mid(position.firstElementChild) : null
+    })
+  }
   return {
+    rows,
     tabX: textX(document.querySelector('.tab')),
     headingX: textX(document.querySelector('.tabpanel h1')),
     scroll: document.documentElement.scrollWidth,
     inner: window.innerWidth
   }
+}
+
+// Every PR row reads from the same left edge: each line of its title (a centred title that wraps
+// starts its lines further right), the lines below the title, the same column as the other rows
+// of its card; its dot and position level with the title's first line; nothing past the card.
+function rowProblems(rows) {
+  const out = []
+  const near = (a, b, tol = 0.5) => Math.abs(a - b) <= tol
+  for (const r of rows) {
+    if (!r.titleLeft.every((x) => near(x, r.bodyLeft))) out.push(`${r.name}: title lines start at x=${r.titleLeft.join(', ')}, not at the row's left edge x=${r.bodyLeft}`)
+    if (!r.siblingsLeft.every((x) => near(x, r.bodyLeft))) out.push(`${r.name}: lines below the title start at x=${r.siblingsLeft.join(', ')}, not x=${r.bodyLeft}`)
+    if (r.bodyRight > r.cardRight + 0.5) out.push(`${r.name}: row reaches x=${r.bodyRight}, past its card at x=${r.cardRight}`)
+    if (r.dotMid !== null && !near(r.dotMid, r.firstLineMid, 2)) out.push(`${r.name}: dot centred at y=${r.dotMid}, title's first line at y=${r.firstLineMid}`)
+    if (r.dotWidth !== null && (r.dotWidth < 6 || r.dotRight > r.bodyLeft - 4)) out.push(`${r.name}: dot is ${r.dotWidth}px wide and ends at x=${r.dotRight}, against the title at x=${r.bodyLeft}`)
+    if (r.positionMid !== null && !near(r.positionMid, r.firstLineMid, 2)) out.push(`${r.name}: position centred at y=${r.positionMid}, title's first line at y=${r.firstLineMid}`)
+  }
+  const cards = new Map()
+  for (const r of rows.filter((r) => r.chain)) cards.set(r.card, [...(cards.get(r.card) || []), r])
+  for (const group of cards.values()) {
+    const [a] = group
+    for (const r of group) {
+      if (!near(r.bodyLeft, a.bodyLeft)) out.push(`${r.name}: title at x=${r.bodyLeft}, ${a.name} in the same stack at x=${a.bodyLeft}`)
+      if (!near(r.dotX, a.dotX)) out.push(`${r.name}: dot centred at x=${r.dotX}, ${a.name} in the same stack at x=${a.dotX}`)
+    }
+  }
+  return out
 }
 
 ;(async () => {
@@ -227,7 +301,7 @@ function measure() {
   const browser = await chromium.launch()
   const problems = []
   for (const shot of shots) {
-    for (const w of [width, 360]) {
+    for (const w of [width, 360, 560, 1400]) {
       const page = await browser.newPage({ viewport: { width: w, height: 900 }, deviceScaleFactor: w === width ? 2 : 1, colorScheme: 'dark' })
       page.on('pageerror', (e) => problems.push(`${shot.tab} ${w}px: ${e.message}`))
       const { data } = shot
@@ -251,6 +325,9 @@ function measure() {
       const m = await page.evaluate(measure)
       if (Math.abs(m.tabX - m.headingX) > 0.5) problems.push(`${shot.tab} ${w}px: first tab label at x=${m.tabX}, heading at x=${m.headingX}`)
       if (m.scroll > m.inner) problems.push(`${shot.tab} ${w}px: page is ${m.scroll}px wide, wider than ${m.inner}px`)
+      problems.push(...rowProblems(m.rows).map((p) => `${shot.tab} ${w}px: ${p}`))
+      const wraps = m.rows.filter((r) => r.titleWraps).length
+      console.log(`  ${m.rows.length} PR rows (${wraps} with a wrapping title) checked for alignment`)
       if (w === width) {
         const file = path.join(outDir, shot.out)
         await page.screenshot({ path: file, fullPage: true })

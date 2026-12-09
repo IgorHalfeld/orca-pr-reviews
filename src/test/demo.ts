@@ -53,7 +53,7 @@ export function demoSnapshot(now = Date.now()) {
     pr('storefront', 418, 'APP-142: Payment step with saved cards', `${S}-02-address`, `${S}-03-payment`, 150, now, { waiting: ['alice', 'carol'], answered: 1 }),
     pr('storefront', 421, 'APP-142: Order summary and confirmation', `${S}-03-payment`, `${S}-04-summary`, 30, now, { isDraft: true }),
     pr('storefront', 425, 'APP-142: Gift cards at checkout', `${S}-02-address`, 'feat/gift-cards-01-input', 70, now, { waiting: ['carol'] }),
-    pr('storefront', 426, 'APP-142: Apply gift card balance to totals', 'feat/gift-cards-01-input', 'feat/gift-cards-02-balance', 20, now, { waiting: ['carol'], answered: 2 }),
+    pr('storefront', 426, 'APP-142: Apply the gift card balance to order totals and refund what is left to the original card', 'feat/gift-cards-01-input', 'feat/gift-cards-02-balance', 20, now, { waiting: ['carol'], answered: 2 }),
     // APP-137: an API stack, one merged.
     pr('api', 88, 'APP-137: Orders endpoint returns line items', 'main', 'feat/orders-01-items', 400, now, { state: 'MERGED', approvedBy: ['alice'] }),
     pr('api', 91, 'APP-137: Paginate the orders endpoint', 'feat/orders-01-items', 'feat/orders-02-paging', 300, now, { waiting: ['bob'], answered: 5 }),
@@ -69,12 +69,12 @@ export function demoSnapshot(now = Date.now()) {
 export function demoReviewSnapshot(now = Date.now()) {
   const by = (login: string) => ({ author: { login } })
   const raw: RawPr[] = [
-    // APP-155: a stack of three by alice.
+    // APP-155: a stack of three by alice; the top PR's title wraps, as long titles do in a narrow panel.
     pr('api', 101, 'APP-155: Add the refunds table', 'main', 'feat/refunds-01-table', 40, now, { ...by('alice'), waiting: [ME] }),
     pr('api', 102, 'APP-155: Refunds endpoint', 'feat/refunds-01-table', 'feat/refunds-02-endpoint', 36, now, { ...by('alice'), waiting: [ME, 'carol'], answered: 1, open: 1 }),
-    pr('api', 104, 'APP-155: Email the customer when a refund lands', 'feat/refunds-02-endpoint', 'feat/refunds-03-email', 12, now, { ...by('alice'), waiting: [ME] }),
-    // APP-149: one PR by bob, asked of the whole web team.
-    pr('storefront', 430, 'APP-149: Show delivery estimates on the product page', 'main', 'feat/delivery-estimates', 6, now, {
+    pr('api', 104, 'APP-155: Email the customer when a refund lands and verify the payment provider webhooks before marking it paid', 'feat/refunds-02-endpoint', 'feat/refunds-03-email', 12, now, { ...by('alice'), waiting: [ME] }),
+    // APP-149: one PR by bob, asked of the whole web team, on a long branch.
+    pr('storefront', 430, 'APP-149: Show delivery estimates on the product page', 'main', 'bob/app-149-show-delivery-estimates-on-the-product-page-with-carrier-cutoffs', 6, now, {
       ...by('bob'),
       reviewRequests: { nodes: [{ requestedReviewer: { slug: 'web' } }] }
     }),

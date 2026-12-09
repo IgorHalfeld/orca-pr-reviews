@@ -5,7 +5,7 @@ import { prRange } from '../../domain/stacks'
 import type { PrKind, PrStack } from '../../protocol'
 import { authorOf, authorsOf, reviewLine, STATUS, statusSummary, toneProps } from '../format'
 import { collapsed } from '../state'
-import { ChainRow, LaunchNotice, OnTopOf, PrMeta, PrTitle, TrunkRow } from './PrParts'
+import { ChainRow, LaunchNotice, OnTopOf, PrBody, TrunkRow } from './PrParts'
 import { CustomModelField, StackActions } from './StackActions'
 
 export function StackCard({ kind, stack }: { kind: PrKind; stack: PrStack }) {
@@ -60,18 +60,21 @@ export function SinglePr({ kind, stack }: { kind: PrKind; stack: PrStack }) {
   const s = STATUS[pr.status.kind]
   return (
     <Box border radius="md" paddingX="md" paddingY="sm" gap="xs" background="card">
-      <Box direction="row" gap="md" align="center" wrap>
-        <Text {...toneProps(s.tone)} weight="semibold">
-          {s.dot}
-        </Text>
-        <Box grow gap="xs" minWidth={220}>
-          <PrTitle pr={pr} />
-          <Row gap="none" align="center" wrap>
-            <Text muted size="xs">{`${kind === 'review' ? `by ${authorOf(pr)} · ` : ''}${pr.repo} · ${pr.base} ← ${pr.head}`}</Text>
-            <OnTopOf stack={stack} />
-          </Row>
+      <Box direction="row" gap="sm" align="start">
+        <Box width={20} shrink={false} align="center">
+          <Text {...toneProps(s.tone)} weight="semibold">
+            {s.dot}
+          </Text>
         </Box>
-        <PrMeta pr={pr} />
+        <PrBody
+          pr={pr}
+          detail={
+            <Row gap="none" align="center" wrap>
+              <Text muted size="xs">{`${kind === 'review' ? `by ${authorOf(pr)} · ` : ''}${pr.repo} · ${pr.base} ← ${pr.head}`}</Text>
+              <OnTopOf stack={stack} />
+            </Row>
+          }
+        />
       </Box>
       <StackActions kind={kind} stack={stack} />
       <CustomModelField stackId={stack.id} />

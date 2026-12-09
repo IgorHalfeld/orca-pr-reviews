@@ -113,7 +113,7 @@ transpiles the TypeScript and TSX when it loads them.
 | `orca plugin test . --json`          | Runs the tests in Node. `gh` and `orca` are stubbed.                 |
 | `orca plugin check . --json`         | Renders the panel for each scenario in `src/panel.check.ts`.          |
 | `orca plugin validate . --json`      | Checks the manifest the way Orca loads it.                           |
-| `scripts/screenshot/setup.sh` then `node scripts/screenshot/shoot.cjs` | Redraws both README screenshots from made-up data in headless Chromium, and fails if the first tab's label and the heading below it do not line up. Its packages go in `~/.cache/pr-reviews-shot`, not the plugin folder. |
+| `scripts/screenshot/setup.sh` then `node scripts/screenshot/shoot.cjs` | Redraws both README screenshots from made-up data in headless Chromium, and fails if the first tab's label and the heading below it do not line up, or a PR row's title, branches, meta, dot or position fall out of line (a wrapping title included), at 360, 560, 800 and 1400px. Its packages go in `~/.cache/pr-reviews-shot`, not the plugin folder. |
 | `orca plugin shot . --scenario demoReview --theme dark --json` | The same scenarios as Orca itself draws them (Orca's window must be minimized). |
 | `npx -p typescript tsc -p .`         | Type-checks against the typings Orca writes to `.orca/types/`.       |
 | `orca plugin dev request . prs.list --data '{"filters":{"account":"all","range":"30d","from":"","to":"","state":"open"}}'` | Calls the worker as the panel does. Add `"kind":"review"` for the Review requests tab. |
